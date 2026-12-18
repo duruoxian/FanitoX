@@ -1,0 +1,7 @@
+bin/
+obj/
+artifacts/
+tools/Probe/probe-out.txt
+tools/Probe/run-probe.bat
+tools/icon-preview.png
+.vs/
