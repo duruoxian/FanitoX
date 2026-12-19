@@ -1,0 +1,9 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- 跨窗口共用样式。骨架只留一个基准字号，界面侧继续往下加。 -->
+  <Style Selector="Window">
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+
+</Styles>

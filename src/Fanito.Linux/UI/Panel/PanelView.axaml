@@ -1,0 +1,8 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Fanito.UI.Panel.PanelView">
+
+  <!-- 面板空壳：四档布局与两栏重排由面板界面填。 -->
+  <Panel Background="{DynamicResource PanelBg}" />
+
+</UserControl>

@@ -1,0 +1,8 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Fanito.UI.Settings.SettingsView">
+
+  <!-- 设置空壳：常规/托盘/风扇/提醒四个 Tab 由设置与托盘模块填。 -->
+  <Panel Background="{DynamicResource CardBg}" />
+
+</UserControl>
