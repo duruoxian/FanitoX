@@ -17,6 +17,7 @@ is not connected to the author and has not been endorsed by them.
 ## Third-party components distributed with the application
 
 - LibreHardwareMonitorLib — https://github.com/LibreHardwareMonitor/LibreHardwareMonitor — MPL-2.0
+- BlackSharp.Driver (HAWK hardware access driver) — https://github.com/Blacktempel/BlackSharp.Driver — MPL-2.0
 - .NET runtime and WPF — https://github.com/dotnet — MIT
 
 ## Protocol references (no code copied)

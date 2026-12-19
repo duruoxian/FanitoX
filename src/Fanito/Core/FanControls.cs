@@ -10,7 +10,7 @@ public interface IFanControl
     float MinPercent { get; }
     float MaxPercent { get; }
 
-    /// <summary>Applies a percent. Only called outside Auto mode.</summary>
+    /// <summary>Applies a percent. Only called outside Auto mode; called again with the same value as a keep-alive.</summary>
     void Set(float percent);
 
     /// <summary>Hands the fan back to the firmware.</summary>
@@ -20,6 +20,7 @@ public interface IFanControl
 public sealed class LhmFanControl : IFanControl
 {
     private readonly IControl _control;
+    private float? _last;
 
     public LhmFanControl(string id, IControl control)
     {
@@ -31,10 +32,18 @@ public sealed class LhmFanControl : IFanControl
     public float MinPercent => _control.MinSoftwareValue;
     public float MaxPercent => Math.Max(_control.MinSoftwareValue, _control.MaxSoftwareValue);
 
-    public void Set(float percent) => _control.SetSoftware(percent);
+    public void Set(float percent)
+    {
+        // The library has no state to keep alive, so a repeated value needs no write.
+        if (percent == _last)
+            return;
+        _control.SetSoftware(percent);
+        _last = percent;
+    }
 
     public void Release()
     {
+        _last = null;
         if (_control.ControlMode == ControlMode.Software)
             _control.SetDefault();
     }
@@ -43,13 +52,22 @@ public sealed class LhmFanControl : IFanControl
 /// <summary>
 /// Fan access through HP's BIOS mailbox. Both Victus fans are written together, so the two controls share
 /// the latest desired levels and the hub coalesces their writes.
+///
+/// Write strategy, measured on a Victus 16-r0xxx: the full sequence (0x10, max-fan off, levels) enters the
+/// firmware's "user defined" fan state, a bare level write changes the speed while that state is ours,
+/// and 0x10 re-arms it (the firmware drops the state after 120 s). Sending the full sequence twice within
+/// a few seconds once made the firmware drop the state, so it is only used to enter and to release.
 /// </summary>
 public sealed class HpFanHub : IDisposable
 {
     /// <summary>Lowest manual target ever sent (about 1800 rpm). Level 0 means automatic and is only used to release.</summary>
     public const int FloorLevel = 18;
-    private const int DefaultMaxLevel = 59;
-    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(30);
+    private const int DefaultMaxLevel = 58;
+    private const int OffTargetRpm = 600;
+    private const int FallingRpm = 150;
+    private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan MaintainInterval = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(300);
 
     private readonly HpBios _bios = new();
     private readonly object _sync = new();
@@ -58,6 +76,9 @@ public sealed class HpFanHub : IDisposable
     private int _minLevel;
     private bool _softwareFanControl;
     private bool _alive;
+    private bool _active;
+    private int _offTargetReads;
+    private int _seenMaxCpu, _seenMaxGpu, _prevCpu = -1, _prevGpu = -1;
     private DateTime _lastWrite = DateTime.MinValue;
     private Timer? _pending;
 
@@ -108,10 +129,50 @@ public sealed class HpFanHub : IDisposable
         var speeds = _bios.ReadFanSpeeds();
         if (speeds is null)
             return;
+        Verify(speeds);
         bool controllable = _softwareFanControl && writable;
         float minRpm = _minLevel * 100f, maxRpm = _maxLevel * 100f;
         fans.Add(new FanInfo(Cpu.Id, "CPU 风扇", speeds[0] * 100f, minRpm, maxRpm, null, controllable));
         fans.Add(new FanInfo(Gpu.Id, "GPU 风扇", speeds[1] * 100f, minRpm, maxRpm, null, controllable));
+    }
+
+    /// <summary>
+    /// While we hold the fans their speed should settle near what we asked for. A fan may legitimately sit
+    /// below its target (it is still ramping up, or the target is past what the hardware can do), so what
+    /// counts is a fan that has dropped away from the speed it had already reached: that means the
+    /// firmware dropped our state. Stop assuming it is ours and enter again.
+    /// </summary>
+    private void Verify(byte[] speeds)
+    {
+        lock (_sync)
+        {
+            int cpu = speeds[0] * 100, gpu = speeds.Length > 1 ? speeds[1] * 100 : 0;
+            if (!_active || DateTime.Now - _lastWrite < SettleTime)
+            {
+                _seenMaxCpu = _seenMaxGpu = 0;
+                _prevCpu = _prevGpu = -1;
+                _offTargetReads = 0;
+                return;
+            }
+
+            _seenMaxCpu = Math.Max(_seenMaxCpu, cpu);
+            _seenMaxGpu = Math.Max(_seenMaxGpu, gpu);
+            bool cpuFalling = _prevCpu >= 0 && _prevCpu - cpu > FallingRpm;
+            bool gpuFalling = _prevGpu >= 0 && _prevGpu - gpu > FallingRpm;
+            _prevCpu = cpu;
+            _prevGpu = gpu;
+
+            bool lostCpu = _writtenCpu > 0 && cpu < _writtenCpu * 100 - OffTargetRpm && (cpuFalling || cpu < _seenMaxCpu * 0.9);
+            bool lostGpu = _writtenGpu > 0 && gpu < _writtenGpu * 100 - OffTargetRpm && (gpuFalling || gpu < _seenMaxGpu * 0.9);
+            _offTargetReads = lostCpu || lostGpu ? _offTargetReads + 1 : 0;
+            if (_offTargetReads < 3)
+                return;
+
+            App.Log($"fans below target (cpu {speeds[0] * 100} vs {_writtenCpu * 100}, gpu {(speeds.Length > 1 ? speeds[1] * 100 : 0)} vs {_writtenGpu * 100}); re-entering user-defined state");
+            _offTargetReads = 0;
+            _active = false;
+            Flush(force: true);
+        }
     }
 
     internal void Request(bool cpu, float percent)
@@ -141,38 +202,38 @@ public sealed class HpFanHub : IDisposable
         }
     }
 
-    /// <summary>Re-sends the current levels so the firmware's 120 s timeout never ends our state.</summary>
-    public void KeepAlive()
-    {
-        lock (_sync)
-        {
-            if (_desiredCpu != 0 || _desiredGpu != 0)
-                Flush(force: true);
-        }
-    }
-
     private void Flush(bool force)
     {
-        if (_desiredCpu == _writtenCpu && _desiredGpu == _writtenGpu)
+        bool changed = _desiredCpu != _writtenCpu || _desiredGpu != _writtenGpu;
+        TimeSpan sinceWrite = DateTime.Now - _lastWrite;
+        if (!changed)
         {
-            if (!force || DateTime.Now - _lastWrite < KeepAliveInterval)
+            // Nothing new to apply: only the periodic keep-alive is worth a mailbox write.
+            if (!_active || sinceWrite < MaintainInterval)
                 return;
         }
-        else if (!force && DateTime.Now - _lastWrite < TimeSpan.FromMilliseconds(300))
+        else if (!force && sinceWrite < Debounce)
         {
             // A slider drag arrives as a burst; don't hammer the mailbox for every pixel.
             _pending?.Dispose();
-            _pending = new Timer(_ => { lock (_sync) Flush(force: true); }, null, TimeSpan.FromMilliseconds(320), Timeout.InfiniteTimeSpan);
+            _pending = new Timer(_ => { lock (_sync) Flush(force: true); }, null, Debounce, Timeout.InfiniteTimeSpan);
             return;
         }
 
         _pending?.Dispose();
         _pending = null;
-        if (_bios.WriteLevels(_desiredCpu, _desiredGpu))
+        bool bothAuto = _desiredCpu == 0 && _desiredGpu == 0;
+        bool ok = !_active || bothAuto
+            ? _bios.WriteLevels(_desiredCpu, _desiredGpu)
+            : changed
+                ? _bios.WriteFanLevels(_desiredCpu, _desiredGpu)
+                : _bios.MaintainLevels(_desiredCpu, _desiredGpu);
+        if (ok)
         {
             _writtenCpu = _desiredCpu;
             _writtenGpu = _desiredGpu;
             _lastWrite = DateTime.Now;
+            _active = !bothAuto;
         }
         else
         {

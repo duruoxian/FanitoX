@@ -29,6 +29,7 @@ public sealed class RealSource : IDataSource
     private DateTime _lastProcAt = DateTime.MinValue;
     private DateTime _lastHubCheck = DateTime.MinValue;
     private bool _hubRunning;
+    private bool _cpuTempEverSeen;
     private int _reads;
 
     public RealSource(Settings settings)
@@ -101,10 +102,18 @@ public sealed class RealSource : IDataSource
 
         topProcesses.AddRange(_top);
 
-        if (Error is null && ++_reads == 5 && sample.CpuTemp is null)
+        _reads++;
+        _cpuTempEverSeen |= sample.CpuTemp is not null;
+        if (!_cpuTempEverSeen && _reads == 10 && _lhm.SwitchToPawnIo())
+        {
+            _cpuTempEverSeen = false;
+            App.Log("switched hardware driver to PawnIO");
+        }
+
+        if (Error is null && _reads == 15 && !_cpuTempEverSeen)
         {
             Error = Elevation.IsAdmin()
-                ? "读不到 CPU 温度：传感器驱动没有加载成功。可能是内核隔离（内存完整性）或杀毒软件拦截了驱动。"
+                ? "读不到 CPU 温度：传感器库的便携驱动没能加载（可能被杀毒软件拦截），机器上也没有可用的 PawnIO 驱动。"
                 : "当前是普通权限运行，读不到 CPU 温度和功耗。以管理员身份启动 Fanito 即可读取。";
         }
     }

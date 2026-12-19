@@ -5,3 +5,5 @@ tools/Probe/probe-out.txt
 tools/Probe/run-probe.bat
 tools/icon-preview.png
 .vs/
+tools/Probe/*-out.txt
+HAWK.sys

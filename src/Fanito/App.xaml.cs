@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Threading;
 using Fanito.Core;
@@ -59,11 +61,27 @@ public partial class App : Application
         IsDemo = e.Args.Contains("--demo");
         NoElevate = e.Args.Contains("--no-elevate");
         string prefix = IsDemo ? "Fanito.Demo." : NoElevate ? "Fanito.NoElevate." : "Fanito.";
+        Log($"start: args=[{string.Join(" ", e.Args)}] admin={Elevation.IsAdmin()}");
 
         if (e.Args.Contains("--exit"))
         {
-            using var exit = new EventWaitHandle(false, EventResetMode.AutoReset, prefix + "Exit");
-            exit.Set();
+            // Works without elevation while the running instance allowed it (see CreateSharedEvent).
+            if (EventWaitHandle.TryOpenExisting(prefix + "Exit", out var exit))
+            {
+                using (exit)
+                    exit.Set();
+            }
+
+            Shutdown();
+            return;
+        }
+
+        // Already running? Just ask it to show the panel; no second elevation needed.
+        if (!NoElevate && EventWaitHandle.TryOpenExisting(prefix + "Show", out var running))
+        {
+            using (running)
+                running.Set();
+            Log("another instance is running: asked it to show the panel");
             Shutdown();
             return;
         }
@@ -90,16 +108,17 @@ public partial class App : Application
             return;
         }
 
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, prefix + "Show", out bool firstInstance);
+        _showEvent = CreateSharedEvent(prefix + "Show", out bool firstInstance);
         if (!firstInstance)
         {
             // Another copy is already running: just ask it to show the panel.
             _showEvent.Set();
+            Log("another instance is running (second elevation path): asked it to show the panel");
             Shutdown();
             return;
         }
 
-        _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, prefix + "Exit");
+        _exitEvent = CreateSharedEvent(prefix + "Exit", out _);
         _showReg = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) => Dispatcher.InvokeAsync(ShowFromSignal), null, -1, false);
         _exitReg = ThreadPool.RegisterWaitForSingleObject(_exitEvent, (_, _) => Dispatcher.InvokeAsync(ExitApp), null, -1, false);
 
@@ -134,8 +153,13 @@ public partial class App : Application
             // Convenience / test hooks: open a specific settings tab, and in demo only preselect a fan mode.
             if (arg.StartsWith("--tab=", StringComparison.OrdinalIgnoreCase) && int.TryParse(arg[6..], out int tab))
                 _settingsTab = tab;
-            else if (IsDemo && arg.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase) && Enum.TryParse<FanMode>(arg[7..], true, out FanMode mode))
-                Dispatcher.InvokeAsync(() => Fans.SetMode(mode), DispatcherPriority.ApplicationIdle);
+            else if (arg.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase) && Enum.TryParse<FanMode>(arg[7..], true, out FanMode mode))
+                Dispatcher.InvokeAsync(() =>
+                {
+                    // Demo fans can always be driven; real ones only when the machine allows it.
+                    if (Monitor.Latest.HasControllableFan)
+                        Fans.SetMode(mode);
+                }, DispatcherPriority.ApplicationIdle);
         }
 
         // Test hook: render the README screenshots from demo data and quit. No window is ever shown.
@@ -216,12 +240,31 @@ public partial class App : Application
         _settingsWindow.Activate();
     }
 
+    /// <summary>
+    /// Named event the current user may signal from a non-elevated copy of this app, so "show the panel"
+    /// and "exit" work while the elevated instance runs. Signals only trigger UI actions and a fan release.
+    /// </summary>
+    private static EventWaitHandle CreateSharedEvent(string name, out bool createdNew)
+    {
+        try
+        {
+            var security = new EventWaitHandleSecurity();
+            security.AddAccessRule(new EventWaitHandleAccessRule(WindowsIdentity.GetCurrent().User!, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+            return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out createdNew, security);
+        }
+        catch (Exception)
+        {
+            return new EventWaitHandle(false, EventResetMode.AutoReset, name, out createdNew);
+        }
+    }
+
     public void ExitApp()
     {
         if (_exited)
             return;
 
         _exited = true;
+        Log("exit: releasing fans");
         try
         {
             Fans?.ReleaseAll();

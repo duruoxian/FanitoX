@@ -48,6 +48,8 @@
 到 [Releases](../../releases) 下载 `Fanito-<版本>-win-x64.zip`，解压后运行 `Fanito.exe`。自带 .NET 运行时，不需要另装。
 
 - 读 CPU 温度 / 功耗需要传感器内核驱动，控制风扇需要 HP 的 BIOS 接口，两者都要**管理员权限**，程序启动时会自己申请（一次 UAC）。普通权限也能运行，只是没有这些读数。
+- 驱动不用另装：CPU 传感器走 LibreHardwareMonitor 自带的便携驱动（HAWK），在开着内核隔离「内存完整性」的机器上也能加载。
+- 程序已经在运行时再点一次快捷方式，只会唤出面板，不会再弹 UAC。
 - 程序没有数字签名，第一次运行 SmartScreen 会拦一下：「更多信息」→「仍要运行」。
 - 新装的托盘图标默认收在任务栏右侧的「^」里，可以拖到常驻区。
 
@@ -58,6 +60,7 @@
 | （无） | 启动；已在运行时弹出面板 |
 | `--panel` | 启动后直接打开面板 |
 | `--settings` / `--tab=N` | 打开设置 / 指定标签页（0 常规 1 托盘 2 风扇 3 提醒） |
+| `--mode=auto\|quiet\|balanced\|strong\|manual` | 启动时进入指定风扇模式（仅在风扇可调时有作用） |
 | `--exit` | 让正在运行的实例退出 |
 | `--demo` | 演示数据，不需要管理员，用来看界面 |
 | `--no-elevate` | 真实数据，但不申请管理员权限 |
@@ -74,32 +77,57 @@
 | `0x2D` | 读两个风扇的转速（单位 100 rpm） | 只读 |
 | `0x2F` | 读固件自带的风扇曲线表，得到档位上下限 | 只读 |
 | `0x28` | 读系统设计数据，判断是否支持软件控风扇 | 只读 |
-| `0x10` → `0x27 {0}` → `0x2E {cpu, gpu}` | 写两路档位（0 = 交还固件） | 进入「用户定义」状态，固件 120 秒后自动收回 |
+| `0x10` → `0x27 {0}` → `0x2E {cpu, gpu}` | 进入「用户定义」风扇状态并写入两路档位（0 = 交还固件） | 只用于进入和交还 |
+| `0x2E {cpu, gpu}` | 状态归程序时改档位 | 单发即可，约 2–4 秒生效 |
+| `0x10` + `0x2E` | 续期 | 固件 120 秒后自动收回状态 |
 
 安全规则：
 
 - HP 写入路径只在已有机主验证记录的主板 `8BBE`（Victus 16-r0xxx）上启用，其他机型只读。
 - 手动 / 曲线档位最低不低于 18（约 1800 rpm），0 只用于交还固件。
 - 任何模式下芯片温度 ≥ 95° 强制最高档。
-- 非自动模式每 30 秒重发一次，不让固件超时收回；切回自动、退出程序、关机时都会把风扇交还固件。
+- 非自动模式每 60 秒续期一次，不让固件超时收回；程序回读实际转速，发现低于目标并且在下降就重新进入。切回自动、退出程序、关机时都会把风扇交还固件。
+- 完整序列只在进入时发一次：实测两次完整序列隔几秒连发，有一次让固件直接收回了状态。
 - Omen Gaming Hub 也在运行时默认照常控制并在面板上提示；两者互相覆盖的话，可在「设置 → 风扇」打开「检测到 Omen Gaming Hub 时不控制风扇」。
 
 ## 当前状态
 
-v0.1.0，预览版。个人项目，手头只有一台 HP Victus 16-r0xxx（i7-13620H / RTX 4060，开启了内核隔离「内存完整性」）可以试。
+v0.1.1，预览版。个人项目，只在一台 HP Victus 16-r0xxx（i7-13620H / RTX 4060，Windows 11，开着内核隔离「内存完整性」）上测过。
 
-已实机验证：
+已实机验证（2026-12-19）：
 
-- 面板、设置各标签页、托盘图标的渲染，浅色与深色主题
-- 不需要管理员权限的读数：CPU 占用、内存、网络、磁盘空间、电池、应用占用；GPU 温度 / 频率 / 功耗（独显唤醒时）在探测程序里读到过
+- CPU 温度（Package 与各核）、频率、功耗，SSD 温度，电池；风扇转速读取
+- HP 风扇写入：逐条命令验证了进入、单发改档、续期、交还；「强冷」模式下超过固件 120 秒时限仍然保持；退出时交还固件
+- 面板、设置各标签页、托盘图标渲染（浅色与深色），以及不需要管理员权限的读数
+- 已在运行时再次启动直接唤出面板；普通权限的 `--exit` 能让管理员实例退出并交还风扇
 
-尚未验证，代码已写完但还没在真机上跑通一次（都需要管理员权限）：
+尚未验证：
 
-- CPU 温度与功耗读取：依赖传感器内核驱动，在意开启了内核隔离的机器上能否加载
-- 风扇转速读取与调速：HP BIOS WMI 路径
 - 超限提醒的通知、登录时自动启动的计划任务
+- 台式机主板（LibreHardwareMonitor 通用路径）的风扇读取与调速
+- 其他机型的 CPU 温度
 
-验证进度会更新在这一节。
+### 适用范围
+
+| 功能 | 适用范围 |
+| --- | --- |
+| 界面、托盘、设置、主题 | 所有 Windows 10 / 11 x64 电脑 |
+| CPU 占用、内存、网速、磁盘空间、电池、应用占用 | 所有电脑，不需要管理员 |
+| CPU 温度、功耗、频率 | 大部分 Intel / AMD，需要管理员 |
+| GPU 温度、功耗 | NVIDIA / AMD / Intel 显卡；笔记本独显休眠时读不到 |
+| SSD 温度 | 大部分 NVMe / SATA，需要管理员 |
+| 风扇转速读取和调速 | 台式机主板（风扇接在主板上且芯片被传感器库支持），或 HP Victus / Omen 笔记本（写入仅 `8BBE`） |
+| 其他品牌笔记本的风扇 | 读不到也调不了，只能监控 |
+
+没有 x86 和 ARM 版本。
+
+## 已知问题
+
+- 便携驱动（HAWK）的服务在进程退出后保持运行，而传感器库拒绝在它活动时打开，所以程序启动时会先停掉残留的服务。如果另一个程序（比如 LibreHardwareMonitor）正占着同一个驱动，CPU 温度会读不到。
+- 传感器库用的是预发布版 `LibreHardwareMonitorLib 0.9.7-pre795`：稳定版 0.9.6 只支持需要单独安装的 PawnIO 驱动，预发布版才带免安装的 HAWK。
+- 深色主题下面板和卡片会跟着变，设置窗口里的下拉框、按钮、输入框仍是系统的浅色样式。
+- 独显空闲休眠后整块 GPU 会从传感器列表里消失，面板显示「独显休眠中，无读数」，有负载后自动回来。
+- 没有自动更新。
 
 ## 开发
 
@@ -116,7 +144,7 @@ pwsh -File scripts\package.ps1                        # 打 Release 用的 zip
 - 开发构建不带运行时：运行前设置 `DOTNET_ROOT`，或用 `dotnet src\Fanito\bin\Release\net10.0-windows\Fanito.dll`。
 - `Fanito.exe --demo --panel`：不提权直接看界面。
 - 传感器探测：`pwsh -File tools\Probe\elevate.ps1 -DotNetRoot <SDK 目录>`（弹一次 UAC，只读，不写任何硬件），输出在 `tools\Probe\probe-out.txt`。
-- 提权联调：`pwsh -File scripts\elevated-check.ps1 -DotNetRoot <SDK 目录>`，一次 UAC 里先跑探测，再启动已安装的程序。
+- 提权联调：`pwsh -File scripts\elevated-check.ps1 -DotNetRoot <SDK 目录>`，一次 UAC 里先跑探测，再启动已安装的程序；加 `-FanTest` 改跑风扇写入自检（写两档中等转速、读回、交还）。
 - 图标：`pwsh -File tools\make-icon.ps1`，扇叶轮廓和代码里的 `FanGlyph.BladeData` 保持一致。
 - 编译日志可读化：`python scripts\show-build.py <日志>`（dotnet 在中文控制台输出 GBK）。
 
@@ -130,14 +158,8 @@ tools/             传感器探测、图标生成、截图辅助
 scripts/           安装、卸载、打包、提权联调
 ```
 
-## 已知限制
-
-- 深色主题下面板和卡片会跟着变，设置窗口里的下拉框、按钮、输入框仍是系统的浅色样式。
-- 独显空闲休眠后整块 GPU 会从传感器列表里消失，面板显示「独显休眠中，无读数」，有负载后自动回来。
-- 没有自动更新。
-
 ## 许可证与致谢
 
 - 本项目以 [GNU GPL v3](LICENSE) 发布，与原项目一致。Fanito 的名称、设计与原作品归 Seaony 所有。
-- 传感器：[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)（MPL-2.0）。
+- 传感器：[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)（MPL-2.0）；硬件访问驱动 [BlackSharp.Driver / HAWK](https://github.com/Blacktempel/BlackSharp.Driver)（MPL-2.0）。
 - HP BIOS WMI 信箱的命令格式与写入顺序参考了 Linux 内核驱动 `hp-wmi.c`、[OmenSuperHub](https://github.com/breadeding/OmenSuperHub) 与 [OmenMon](https://github.com/OmenMon/OmenMon)，没有复制它们的代码。

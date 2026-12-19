@@ -7,7 +7,8 @@ public sealed class FanController : IDisposable
 {
     public const float EmergencyTempC = 95f;
     private static readonly Dictionary<string, IFanControl> NoControls = new();
-    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
+    // HP's mailbox drops the user-defined fan state after 120 s, so it has to be re-armed well inside that.
+    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(60);
     private readonly Settings _settings;
     private readonly MonitorService _monitor;
     private readonly Dictionary<string, float> _applied = new();

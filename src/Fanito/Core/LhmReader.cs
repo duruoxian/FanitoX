@@ -1,5 +1,9 @@
 using Fanito.Models;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using LibreHardwareMonitor.Hardware;
+using LibreHardwareMonitor.KernelDriver;
+using Microsoft.Win32;
 
 namespace Fanito.Core;
 
@@ -17,6 +21,8 @@ public sealed class LhmReader
     };
     private readonly Dictionary<string, IControl> _controls = new();
     private int _gpuRank;
+    private bool _triedPawnIo;
+    private bool _cpuTempSeen;
 
     public bool IsOpen { get; private set; }
     public string? Error { get; private set; }
@@ -26,14 +32,107 @@ public sealed class LhmReader
 
     public void Open()
     {
+        // Hawk is the portable driver that ships with the library. PawnIO is the older route and only
+        // works when it has been installed separately, so it is the fallback.
+        HardwareDriver.Kind = HardwareDriverKind.Hawk;
+        if (Elevation.IsAdmin())
+            StopLeftoverHawkService();
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                _computer.Open();
+                IsOpen = true;
+                return;
+            }
+            // The portable driver is a service; right after another copy of the app used it, it can still be stopping.
+            catch (Exception ex) when (attempt < 4 && ex.Message.Contains("active or changing state", StringComparison.OrdinalIgnoreCase))
+            {
+                App.Log($"hardware driver busy, attempt {attempt}: {ex.Message}");
+                Thread.Sleep(2000);
+            }
+            catch (Exception ex)
+            {
+                Error = "传感器库初始化失败：" + ex.Message;
+                return;
+            }
+        }
+    }
+
+    private const string HawkService = "HAWK";
+
+    /// <summary>
+    /// The portable driver is a kernel service that the library refuses to open while it is active, and it
+    /// leaves the service running when its process exits. So the first program to use it after a boot works
+    /// and every later one is rejected. Stop a leftover instance first. This cannot disturb another program:
+    /// Windows refuses to stop a driver whose device somebody still has open.
+    /// </summary>
+    private static void StopLeftoverHawkService()
+    {
         try
         {
-            _computer.Open();
-            IsOpen = true;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                var query = RunSc("query", HawkService);
+                if (query.ExitCode != 0)
+                    return; // not installed: the library will create it
+                var state = Regex.Match(query.Output, @"STATE\s*:\s*(\d)");
+                if (!state.Success || state.Groups[1].Value == "1")
+                    return; // stopped
+                RunSc("stop", HawkService);
+                Thread.Sleep(700);
+            }
+
+            App.Log("hardware driver service is still active after asking it to stop; another program may be using it");
         }
         catch (Exception ex)
         {
-            Error = "传感器库初始化失败：" + ex.Message;
+            App.Log("hardware driver service check failed: " + ex.Message);
+        }
+    }
+
+    private static (int ExitCode, string Output) RunSc(string verb, string service)
+    {
+        using var process = Process.Start(new ProcessStartInfo("sc.exe", $"{verb} {service}")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!;
+        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit(5000);
+        return (process.ExitCode, output);
+    }
+
+    /// <summary>True once a CPU temperature has been read in this session.</summary>
+    public bool CpuTempSeen => _cpuTempSeen;
+
+    /// <summary>PawnIO is a separate install; the library looks for its uninstall entry.</summary>
+    public static bool PawnIoInstalled
+        => Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO") is not null;
+
+    /// <summary>
+    /// Reopens the sensors through PawnIO. Only worth it on machines that have PawnIO and where the
+    /// portable driver never produced a reading: a single empty poll is not a reason to drop a working session.
+    /// </summary>
+    public bool SwitchToPawnIo()
+    {
+        if (_triedPawnIo || _cpuTempSeen || !Elevation.IsAdmin() || !PawnIoInstalled)
+            return false;
+        _triedPawnIo = true;
+        try
+        {
+            _computer.Close();
+            HardwareDriver.Kind = HardwareDriverKind.PawnIo;
+            _computer.Open();
+            IsOpen = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Error = "传感器驱动切换到 PawnIO 失败：" + ex.Message;
+            return false;
         }
     }
 
@@ -41,6 +140,9 @@ public sealed class LhmReader
     {
         if (!IsOpen)
             return;
+
+        if (sample.CpuTemp is not null)
+            _cpuTempSeen = true;
 
         foreach (var hardware in _computer.Hardware)
         {
@@ -156,7 +258,7 @@ public sealed class LhmReader
             {
                 switch (sensor.SensorType)
                 {
-                    case SensorType.Temperature:
+                    case SensorType.Temperature when !name.Contains("Warning", StringComparison.Ordinal) && !name.Contains("Critical", StringComparison.Ordinal):
                         sample.SsdTemp ??= v;
                         break;
                     // Only Throughput sensors are rates; Data sensors are lifetime byte totals.

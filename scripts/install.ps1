@@ -16,6 +16,11 @@ if (-not $DotNet) {
 }
 
 if (-not $SkipBuild) {
+  # MSBuild skips a copy when the source file's timestamp is older than the copy already on disk, which
+  # happens when a newer package version ships files with older dates. Clear every previous output first.
+  foreach ($stale in @((Join-Path $root 'src\Fanito\bin\Release\net10.0-windows\win-x64'), (Join-Path $root 'src\Fanito\obj\Release\net10.0-windows\win-x64'), $stage)) {
+    if (Test-Path $stale) { Remove-Item $stale -Recurse -Force }
+  }
   & $DotNet publish (Join-Path $root 'src\Fanito\Fanito.csproj') -c Release -r win-x64 --self-contained true -o $stage --nologo -v q
   if ($LASTEXITCODE -ne 0) { throw "publish failed with exit code $LASTEXITCODE" }
 }

@@ -206,7 +206,15 @@ public sealed class HpBios : IDisposable
     public bool WriteLevels(byte cpuLevel, byte gpuLevel)
         => Query(CmdFanCount, Zero4, 4) is not null
         && Query(CmdMaxFanSet, Zero4, 0) is not null
-        && Query(CmdFanLevels, new byte[] { cpuLevel, gpuLevel }, 0) is not null;
+        && WriteFanLevels(cpuLevel, gpuLevel);
+
+    /// <summary>Changes the levels while the user-defined fan state is already active.</summary>
+    public bool WriteFanLevels(byte cpuLevel, byte gpuLevel)
+        => Query(CmdFanLevels, new byte[] { cpuLevel, gpuLevel }, 0) is not null;
+
+    /// <summary>Re-arms the user-defined state before its 120 s timeout and restates the levels.</summary>
+    public bool MaintainLevels(byte cpuLevel, byte gpuLevel)
+        => Query(CmdFanCount, Zero4, 4) is not null && WriteFanLevels(cpuLevel, gpuLevel);
 
     public void Dispose()
     {
