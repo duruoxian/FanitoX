@@ -216,7 +216,7 @@ jobs:
           sha256sum "Fanito-${VERSION}-linux-x64.tar.gz" "Fanito-${VERSION}-win-x64.zip" > SHA256SUMS
           cat SHA256SUMS
 
-      # 0.2.1 起按正式版发布；只想给预览的版本把 prerelease 改成 true（或改成 workflow_dispatch 输入）。
+      # 按正式版发布；只想给预览的版本把 prerelease 改成 true（或改成 workflow_dispatch 输入）。
       - name: 创建 Release 并附上两个包
         uses: softprops/action-gh-release@v2
         with:
