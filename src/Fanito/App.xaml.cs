@@ -182,6 +182,11 @@ public partial class App : Application
                 // Let a few real ticks land so the charts have a live tail.
                 await Task.Delay(3000);
                 Panel.RenderToPng(Path.Combine(renderDir, "panel.png"));
+                // The other ways the panel can be laid out on shorter screens, and the scrollbar fallback.
+                for (int layout = 1; layout < PanelWindow.LayoutCount; layout++)
+                    Panel.RenderToPng(Path.Combine(renderDir, $"panel-layout{layout}.png"), layout);
+                Panel.RenderOverflowToPng(Path.Combine(renderDir, "panel-scroll.png"), 420);
+                Panel.ProbeLayouts();
                 string[] names = { "general", "tray", "fans", "alerts" };
                 for (int tab = 0; tab < names.Length; tab++)
                     new SettingsWindow(tab).RenderToPng(Path.Combine(renderDir, $"settings-{names[tab]}.png"), new Size(604, 568));

@@ -5,7 +5,7 @@
         Title="Fanito"
         Width="396"
         WindowStyle="None"
-        ResizeMode="CanResize"
+        ResizeMode="NoResize"
         Topmost="True"
         ShowInTaskbar="False"
         Background="{DynamicResource PanelBg}"
@@ -16,16 +16,8 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         SourceInitialized="OnSourceInitialized"
-        Deactivated="OnDeactivated"
-        StateChanged="OnStateChanged">
-    <!-- No caption, no border; Windows 11 rounds the corners and draws the shadow itself. -->
-    <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="0"
-                      ResizeBorderThickness="0"
-                      GlassFrameThickness="0"
-                      CornerRadius="0"
-                      UseAeroCaptionButtons="False" />
-    </WindowChrome.WindowChrome>
+        Deactivated="OnDeactivated">
+    <!-- No caption and no frame. A frameless window is not rounded by default, so OnSourceInitialized asks for it. -->
 
     <Window.Resources>
         <Style x:Key="Segment" TargetType="RadioButton">
@@ -98,99 +90,118 @@
     </Window.Resources>
 
     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="ContentRoot" Margin="16,12,16,12">
+        <Grid x:Name="ContentRoot" Margin="16,12,16,12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <!-- 标题 + 风扇模式 -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <ctl:FanGlyph x:Name="HeaderGlyph" Width="18" Height="18" Margin="0,0,8,0" />
-                    <TextBlock Text="Fanito" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </StackPanel>
-                <Border Grid.Column="1" Background="{DynamicResource SegBg}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
-                    <StackPanel x:Name="ModeBar" Orientation="Horizontal">
-                        <RadioButton x:Name="ModeAuto" Content="自动" Style="{StaticResource Segment}" IsChecked="True" Checked="OnModeChecked" Tag="Auto" />
-                        <RadioButton x:Name="ModeQuiet" Content="安静" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Quiet" />
-                        <RadioButton x:Name="ModeBalanced" Content="均衡" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Balanced" />
-                        <RadioButton x:Name="ModeStrong" Content="强冷" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Strong" />
-                        <RadioButton x:Name="ModeManual" Content="手动" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Manual" />
+            <StackPanel>
+                <!-- 标题 + 风扇模式 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ctl:FanGlyph x:Name="HeaderGlyph" Width="18" Height="18" Margin="0,0,8,0" />
+                        <TextBlock Text="Fanito" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </StackPanel>
-                </Border>
-            </Grid>
-            <TextBlock x:Name="HeaderNote" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" Visibility="Collapsed" TextWrapping="Wrap" />
-            <Border x:Name="ErrorNote" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource WarnBrush}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,8,0,0" Visibility="Collapsed">
-                <TextBlock x:Name="ErrorNoteText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
-            </Border>
-
-            <!-- 温度 + 时间范围 -->
-            <Grid Margin="0,8,0,6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="ChipTitle" Text="芯片" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,8,7" />
-                    <TextBlock x:Name="TempValue" Text="—" FontSize="32" FontWeight="SemiBold" />
-                    <TextBlock x:Name="TempMax" Text="最高 —" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="10,0,0,8" />
-                </StackPanel>
-                <Border Grid.Column="1" Background="{DynamicResource SegBg}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="Range10" Content="10 分钟" Style="{StaticResource Segment}" Checked="OnRangeChecked" Tag="10" />
-                        <RadioButton x:Name="Range30" Content="30 分钟" Style="{StaticResource Segment}" IsChecked="True" Checked="OnRangeChecked" Tag="30" />
-                        <RadioButton x:Name="Range60" Content="1 小时" Style="{StaticResource Segment}" Checked="OnRangeChecked" Tag="60" />
-                    </StackPanel>
-                </Border>
-            </Grid>
-
-            <!-- 温度历史 -->
-            <Border Style="{StaticResource Card}" Padding="10,10,8,6">
-                <StackPanel>
-                    <ctl:HistoryChart x:Name="Chart" Height="146" MouseMove="OnChartMouseMove" MouseLeave="OnChartMouseLeave" />
-                    <StackPanel x:Name="Legend" Orientation="Horizontal" Margin="4,6,0,0" />
-                </StackPanel>
-            </Border>
-
-            <!-- 风扇转速历史 -->
-            <Border x:Name="FanChartSection" Style="{StaticResource Card}" Padding="10,10,8,8" Margin="0,8,0,0" Visibility="Collapsed">
-                <StackPanel>
-                    <TextBlock Text="风扇转速" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,4" />
-                    <ctl:HistoryChart x:Name="FanChart" Height="44" BarsMode="True" />
-                </StackPanel>
-            </Border>
-
-            <!-- 各风扇 -->
-            <!-- 各风扇，并排 -->
-            <StackPanel x:Name="FansSection" Margin="0,10,0,0" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource SectionTitle}" Text="风扇" Margin="2,0,0,6" />
-                <UniformGrid x:Name="FansHost" Columns="2" />
-            </StackPanel>
-
-            <!-- 系统区块 -->
-            <UniformGrid x:Name="Cards" Columns="3" Margin="0,4,0,0">
-                <ctl:StatCard x:Name="CardCpu" Margin="0,0,8,8" />
-                <ctl:StatCard x:Name="CardMem" Margin="0,0,8,8" />
-                <ctl:StatCard x:Name="CardGpu" Margin="0,0,0,8" />
-                <ctl:StatCard x:Name="CardNet" Margin="0,0,8,0" />
-                <ctl:StatCard x:Name="CardDisk" Margin="0,0,8,0" />
-                <ctl:StatCard x:Name="CardPower" Margin="0" />
-            </UniformGrid>
-
-            <!-- 占用 CPU 最多的应用 -->
-            <StackPanel x:Name="TopAppsSection" Margin="0,8,0,0">
-                <Grid Margin="2,0,0,4">
-                    <TextBlock Style="{StaticResource SectionTitle}" Text="占用 CPU 最多的应用" Margin="0,2,0,0" />
-                    <Button x:Name="TopAppsToggle" Style="{StaticResource FooterButton}" Content="展开" FontSize="11" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnTopAppsToggle" />
+                    <Border Grid.Column="1" Background="{DynamicResource SegBg}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
+                        <StackPanel x:Name="ModeBar" Orientation="Horizontal">
+                            <RadioButton x:Name="ModeAuto" Content="自动" Style="{StaticResource Segment}" IsChecked="True" Checked="OnModeChecked" Tag="Auto" />
+                            <RadioButton x:Name="ModeQuiet" Content="安静" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Quiet" />
+                            <RadioButton x:Name="ModeBalanced" Content="均衡" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Balanced" />
+                            <RadioButton x:Name="ModeStrong" Content="强冷" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Strong" />
+                            <RadioButton x:Name="ModeManual" Content="手动" Style="{StaticResource Segment}" Checked="OnModeChecked" Tag="Manual" />
+                        </StackPanel>
+                    </Border>
                 </Grid>
-                <Border Style="{StaticResource Card}" Padding="12,6">
-                    <StackPanel x:Name="TopAppsHost" />
+                <!-- One line only; whatever follows the first sentence is shown as a tooltip. -->
+                <TextBlock x:Name="HeaderNote" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
+                <Border x:Name="ErrorNote" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource WarnBrush}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,8,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="ErrorNoteText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
                 </Border>
+
+                <!-- 温度 + 时间范围 -->
+                <Grid Margin="0,8,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="ChipTitle" Text="芯片" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,8,7" />
+                        <TextBlock x:Name="TempValue" Text="—" FontSize="32" FontWeight="SemiBold" />
+                        <TextBlock x:Name="TempMax" Text="最高 —" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="10,0,0,8" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="{DynamicResource SegBg}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="Range10" Content="10 分钟" Style="{StaticResource Segment}" Checked="OnRangeChecked" Tag="10" />
+                            <RadioButton x:Name="Range30" Content="30 分钟" Style="{StaticResource Segment}" IsChecked="True" Checked="OnRangeChecked" Tag="30" />
+                            <RadioButton x:Name="Range60" Content="1 小时" Style="{StaticResource Segment}" Checked="OnRangeChecked" Tag="60" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </StackPanel>
+
+            <!-- ArrangeColumns stacks the sections below in one column, or splits them in two on short screens. -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="ColumnGap" Width="0" />
+                    <ColumnDefinition x:Name="SideColumn" Width="0" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="MainColumn">
+
+                    <!-- 温度历史 -->
+                    <Border x:Name="TempChartCard" Style="{StaticResource Card}" Padding="10,10,8,6">
+                        <StackPanel>
+                            <ctl:HistoryChart x:Name="Chart" Height="146" MouseMove="OnChartMouseMove" MouseLeave="OnChartMouseLeave" />
+                            <StackPanel x:Name="Legend" Orientation="Horizontal" Margin="4,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 风扇转速历史 -->
+                    <Border x:Name="FanChartSection" Style="{StaticResource Card}" Padding="10,10,8,8" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="风扇转速" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,4" />
+                            <ctl:HistoryChart x:Name="FanChart" Height="44" BarsMode="True" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 各风扇，并排 -->
+                    <StackPanel x:Name="FansSection" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="风扇" Margin="2,0,0,6" />
+                        <UniformGrid x:Name="FansHost" Columns="2" />
+                    </StackPanel>
+
+                    <!-- 系统区块；外边距在代码里按可见的卡片算 -->
+                    <UniformGrid x:Name="Cards" Columns="3">
+                        <ctl:StatCard x:Name="CardCpu" />
+                        <ctl:StatCard x:Name="CardMem" />
+                        <ctl:StatCard x:Name="CardGpu" />
+                        <ctl:StatCard x:Name="CardNet" />
+                        <ctl:StatCard x:Name="CardDisk" />
+                        <ctl:StatCard x:Name="CardPower" />
+                    </UniformGrid>
+
+                    <!-- 占用 CPU 最多的应用 -->
+                    <StackPanel x:Name="TopAppsSection">
+                        <Grid Margin="2,0,0,4">
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="占用 CPU 最多的应用" Margin="0,2,0,0" />
+                            <Button x:Name="TopAppsToggle" Style="{StaticResource FooterButton}" Content="展开" FontSize="11" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnTopAppsToggle" />
+                        </Grid>
+                        <Border Style="{StaticResource Card}" Padding="12,6">
+                            <StackPanel x:Name="TopAppsHost" />
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel x:Name="SideStack" Grid.Column="2" Visibility="Collapsed" />
+            </Grid>
 
             <!-- 页脚 -->
-            <Grid Margin="0,8,2,0">
+            <Grid Grid.Row="2" Margin="0,8,2,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -201,6 +212,6 @@
                     <Button Content="退出" Style="{StaticResource FooterButton}" Click="OnQuitClick" />
                 </StackPanel>
             </Grid>
-        </StackPanel>
+        </Grid>
     </ScrollViewer>
 </Window>

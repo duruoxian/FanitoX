@@ -90,7 +90,8 @@ public sealed class RealSource : IDataSource
                 ? null
                 : pause
                     ? "Omen Gaming Hub 正在运行，按设置暂不控制风扇。"
-                    : "Omen Gaming Hub 也在运行。风扇转速来回跳的话，请在设置里打开“检测到它时不控制风扇”，或退出它。";
+                    // The panel shows the first sentence on one line and puts the rest in a tooltip.
+                    : "Omen Gaming Hub 也在运行，它可能改掉这里设的风扇档位。风扇转速来回跳的话，请在设置里打开“检测到它时不控制风扇”，或退出它。";
         }
 
         if ((now - _lastProcAt).TotalMilliseconds >= 2000)

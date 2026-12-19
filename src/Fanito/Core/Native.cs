@@ -54,6 +54,17 @@ internal static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>Asks Windows 11 to round a frameless window's corners. Older systems reject the attribute and keep them square.</summary>
+    internal static void RoundCorners(IntPtr hwnd)
+    {
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+        int round = DWMWCP_ROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+    }
+
     internal static long ToInt64(FILETIME t) => ((long)t.High << 32) | t.Low;
 
     /// <summary>Effective DPI scale of the monitor containing a physical-pixel point.</summary>

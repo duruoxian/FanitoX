@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Fanito.Core;
@@ -27,14 +28,41 @@ public partial class PanelWindow : Window
 
     private sealed record LegendItem(string Key, FrameworkElement Root);
 
+    /// <summary>
+    /// One way to fit the panel on a screen: chart heights in DIPs, how many rows the app list shows, and whether
+    /// the sections are split into two columns. The panel takes the roomiest one whose content fits the work area.
+    /// The two-column layout is always about 600 DIP tall (the fans and system cards side by side are what is left),
+    /// so it is the last step before the panel has to scroll.
+    /// </summary>
+    private sealed record PanelLayout(bool TwoColumns, double TempChart, double FanChart, int TopApps);
+
+    private static readonly PanelLayout[] Layouts =
+    {
+        new(false, 146, 44, 3),
+        new(false, 118, 40, 3),
+        new(false, 100, 34, 2),
+        new(true, 146, 44, 3),
+    };
+
+    private const double NarrowWidth = 396;
+    private const double WideWidth = 620;
+    private const double ColumnGapWidth = 12;
+
+    /// <summary>Number of layouts the panel can be shown in; see <see cref="RenderToPng"/>.</summary>
+    public static int LayoutCount => Layouts.Length;
+
     private readonly App _app;
     private readonly List<FanRow> _rows = new();
     private readonly List<LegendItem> _legend = new();
     private IReadOnlyList<Sample> _window = Array.Empty<Sample>();
     private FanInfo[] _rowFans = Array.Empty<FanInfo>();
+    private StatCard[] _cards = Array.Empty<StatCard>();
     private TimeSpan _range = TimeSpan.FromMinutes(30);
     private DateTime _hiddenAt = DateTime.MinValue;
+    private PanelLayout _layout = Layouts[0];
+    private PanelLayout _loggedLayout = Layouts[0];
     private double _fitHeight;
+    private double _fitContent;
     private bool _syncing;
     private bool _initialized;
     private bool _topExpanded;
@@ -57,9 +85,11 @@ public partial class PanelWindow : Window
         CardDisk.SeriesBrush = Res<Brush>("SeriesSsd");
         CardPower.Title = "电源";
         CardPower.SeriesBrush = Res<Brush>("SeriesGpu");
+        _cards = new[] { CardCpu, CardMem, CardGpu, CardNet, CardDisk, CardPower };
 
         BuildLegend();
         HoverInfo.Text = "悬停曲线查看当时的读数";
+        ApplyLayout(Layouts[0]);
         _initialized = true;
 
         _app.Fans.ModeChanged += mode => Dispatcher.InvokeAsync(() => SyncMode(mode));
@@ -129,15 +159,14 @@ public partial class PanelWindow : Window
 
     private void OnDeactivated(object sender, EventArgs e) => HidePanel();
 
-    private void OnStateChanged(object? sender, EventArgs e)
+    private void OnSourceInitialized(object sender, EventArgs e)
     {
-        if (WindowState != WindowState.Normal)
-            WindowState = WindowState.Normal;
+        // Without a frame Windows 11 leaves the corners square unless the window asks for rounding.
+        Native.RoundCorners(new WindowInteropHelper(this).Handle);
+        PositionNearCursor();
     }
 
-    private void OnSourceInitialized(object sender, EventArgs e) => PositionNearCursor();
-
-    /// <summary>Size to the content (capped at the work area) and sit against the taskbar next to the cursor.</summary>
+    /// <summary>Pick the roomiest layout that fits the work area, size the panel to its content and sit it against the taskbar next to the cursor.</summary>
     private void PositionNearCursor()
     {
         var cursor = WinForms.Cursor.Position;
@@ -147,12 +176,130 @@ public partial class PanelWindow : Window
         double workRight = work.Right / scale, workBottom = work.Bottom / scale;
 
         double maxHeight = Math.Max(120, workBottom - workTop - 16);
-        ContentRoot.Measure(new Size(Width, maxHeight));
-        Height = _fitHeight = Math.Min(maxHeight, Math.Ceiling(ContentRoot.DesiredSize.Height));
+        _layout = ChooseLayout(maxHeight);
+        Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
+        _fitContent = NaturalHeight(Width);
+        Height = _fitHeight = Math.Min(maxHeight, Math.Ceiling(_fitContent));
 
         double left = Math.Clamp(cursor.X / scale - Width + 24, workLeft + 8, Math.Max(workLeft + 8, workRight - Width - 8));
         Left = left;
         Top = Math.Max(workTop + 8, workBottom - Height - 8);
+    }
+
+    // ---- fitting the screen --------------------------------------------------------------------------------
+
+    /// <summary>Height the content needs at this width when nothing scrolls, margins included.</summary>
+    private double NaturalHeight(double width)
+    {
+        return DesiredHeight(ContentRoot, width);
+    }
+
+    /// <summary>The first layout whose content fits <paramref name="height"/>; the most compact one if none does.</summary>
+    private PanelLayout ChooseLayout(double height)
+    {
+        PanelLayout chosen = Layouts[0];
+        foreach (PanelLayout layout in Layouts)
+        {
+            chosen = layout;
+            ApplyLayout(layout);
+            if (NaturalHeight(layout.TwoColumns ? WideWidth : NarrowWidth) <= height - 0.5)
+                break;
+        }
+
+        if (chosen != _loggedLayout)
+        {
+            _loggedLayout = chosen;
+            App.Log($"panel layout: {Describe(chosen)}, for {height:0} DIP of screen");
+        }
+
+        return chosen;
+    }
+
+    private static string Describe(PanelLayout layout)
+        => $"{(layout.TwoColumns ? "two columns" : "one column")}, charts {layout.TempChart}/{layout.FanChart} DIP, {layout.TopApps} app rows";
+
+    /// <summary>Test hook: logs which layout a few typical screen heights get, with the demo note showing.</summary>
+    public void ProbeLayouts()
+    {
+        HeaderNote.Visibility = Visibility.Visible;
+        foreach (double height in new[] { 1000.0, 896.0, 880.0, 860.0, 820.0, 700.0, 656.0, 600.0, 540.0 })
+            App.Log($"layout for {height:0} DIP of screen: {Describe(ChooseLayout(height))}, content {NaturalHeight(_layout.TwoColumns ? WideWidth : NarrowWidth):0} DIP");
+    }
+
+    private void ApplyLayout(PanelLayout layout)
+    {
+        bool rebuildRows = layout.TopApps != _layout.TopApps || layout.TwoColumns != _layout.TwoColumns;
+        _layout = layout;
+        Chart.Height = layout.TempChart;
+        FanChart.Height = layout.FanChart;
+        // The app list has to be rebuilt before the columns are measured against each other.
+        if (rebuildRows)
+            UpdateTopApps(_app.Monitor.Latest);
+        ArrangeColumns(layout.TwoColumns);
+    }
+
+    /// <summary>Stacks the sections in one column, or splits them in two so the panel fits a short screen.</summary>
+    private void ArrangeColumns(bool twoColumns)
+    {
+        MainColumn.Children.Clear();
+        SideStack.Children.Clear();
+        if (twoColumns)
+        {
+            Stack(SideStack, (FansSection, 0), (Cards, 10));
+            Stack(MainColumn, (TempChartCard, 0), (FanChartSection, 8), (TopAppsSection, 8));
+        }
+        else
+        {
+            Stack(MainColumn, (TempChartCard, 0), (FanChartSection, 8), (FansSection, 10), (Cards, 4), (TopAppsSection, 8));
+        }
+
+        // The side column has to be visible before it is measured: a collapsed element reports no height.
+        ColumnGap.Width = new GridLength(twoColumns ? ColumnGapWidth : 0);
+        SideColumn.Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        SideStack.Visibility = twoColumns ? Visibility.Visible : Visibility.Collapsed;
+        Cards.Columns = twoColumns ? 2 : 3;
+        LayoutCardMargins();
+
+        if (twoColumns)
+        {
+            // The temperature chart takes up the height difference between the two columns.
+            double column = (WideWidth - 32 - ColumnGapWidth) / 2;
+            double side = DesiredHeight(SideStack, column), main = DesiredHeight(MainColumn, column);
+            if (side > main)
+                Chart.Height += side - main;
+        }
+    }
+
+    private static void Stack(Panel column, params (FrameworkElement Section, double Gap)[] sections)
+    {
+        for (int i = 0; i < sections.Length; i++)
+        {
+            var (section, gap) = sections[i];
+            section.Margin = new Thickness(0, i == 0 ? 0 : gap, 0, 0);
+            column.Children.Add(section);
+        }
+    }
+
+    /// <summary>
+    /// Height an element that is part of the tree needs at this width. The layout manager runs first so that
+    /// whatever ApplyLayout changed is propagated: measuring the element by hand alone would skip children that
+    /// are not dirty themselves, and with an unchanged constraint it would return the previous height.
+    /// </summary>
+    private static double DesiredHeight(FrameworkElement element, double width)
+    {
+        element.UpdateLayout();
+        element.Measure(new Size(width, double.PositiveInfinity));
+        return element.DesiredSize.Height;
+    }
+
+    /// <summary>Gaps between the visible cards only, so hidden blocks and the two-column layout both line up.</summary>
+    private void LayoutCardMargins()
+    {
+        var visible = _cards.Where(card => card.Visibility == Visibility.Visible).ToList();
+        int columns = Cards.Columns;
+        int rows = (visible.Count + columns - 1) / columns;
+        for (int i = 0; i < visible.Count; i++)
+            visible[i].Margin = new Thickness(0, 0, i % columns == columns - 1 ? 0 : 8, i / columns == rows - 1 ? 0 : 8);
     }
 
     // ---- event handlers -----------------------------------------------------------------------------------
@@ -224,17 +371,35 @@ public partial class PanelWindow : Window
 
     // ---- offscreen capture -------------------------------------------------------------------------------
 
-    /// <summary>Lays the panel out at its full height, without the demo note, and renders it to a PNG.</summary>
-    public void RenderToPng(string path)
+    /// <summary>Lays the panel out with the given layout, without the demo note, and renders it to a PNG.</summary>
+    public void RenderToPng(string path, int layout = 0)
     {
         Update(_app.Monitor.Latest);
         // The demo banner is true but noisy in a screenshot; the README caption says the data is demo data.
         HeaderNote.Visibility = Visibility.Collapsed;
         ErrorNote.Visibility = Visibility.Collapsed;
-        ContentRoot.Measure(new Size(Width, 4000));
-        ContentRoot.Arrange(new Rect(0, 0, Width, Math.Ceiling(ContentRoot.DesiredSize.Height)));
+        ApplyLayout(Layouts[Math.Clamp(layout, 0, Layouts.Length - 1)]);
+        Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
+        // UpdateLayout runs whatever the never-shown window still has pending and puts the content back into its
+        // parent's slot, so the final arrangement has to come after it.
         ContentRoot.UpdateLayout();
+        ContentRoot.Measure(new Size(Width, double.PositiveInfinity));
+        ContentRoot.Arrange(new Rect(0, 0, Width, Math.Ceiling(ContentRoot.DesiredSize.Height)));
         UiCapture.Save(ContentRoot, path, cornerRadius: 12);
+    }
+
+    /// <summary>Renders the panel squeezed to <paramref name="height"/> with its scrollbar, to check the fallback for very short screens.</summary>
+    public void RenderOverflowToPng(string path, double height)
+    {
+        Update(_app.Monitor.Latest);
+        HeaderNote.Visibility = Visibility.Collapsed;
+        ErrorNote.Visibility = Visibility.Collapsed;
+        ApplyLayout(Layouts[^1]);
+        Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
+        Scroll.UpdateLayout();
+        Scroll.Measure(new Size(Width, height));
+        Scroll.Arrange(new Rect(0, 0, Width, height));
+        UiCapture.Save(Scroll, path, cornerRadius: 12);
     }
 
     // ---- refreshing ---------------------------------------------------------------------------------------
@@ -248,11 +413,15 @@ public partial class PanelWindow : Window
         bool controllable = snapshot.HasControllableFan;
         ModeBar.IsEnabled = controllable;
         ModeBar.Opacity = controllable ? 1.0 : 0.45;
-        HeaderNote.Text = _app.IsDemo
+        string note = _app.IsDemo
             ? "演示数据，不是这台电脑的真实读数"
             : _app.NoElevate
                 ? "普通权限运行：没有 CPU 温度和功耗"
                 : snapshot.FanNote ?? (controllable ? "" : "风扇由固件管理，只能监控");
+        // The first sentence has to fit on one line; whatever follows goes into the tooltip.
+        int sentenceEnd = note.IndexOf('。');
+        HeaderNote.Text = sentenceEnd >= 0 ? note[..sentenceEnd] : note;
+        HeaderNote.ToolTip = sentenceEnd >= 0 && sentenceEnd + 1 < note.Length ? note : null;
         HeaderNote.Visibility = HeaderNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         // At normal rights the header note already says why; the red box is for real failures.
         bool showError = snapshot.SensorError is not null && !_app.NoElevate;
@@ -289,7 +458,7 @@ public partial class PanelWindow : Window
         UpdateTopApps(snapshot);
 
         // Grow or shrink with the content (e.g. when fans appear) without moving on every tick.
-        if (IsVisible && Math.Abs(ContentRoot.DesiredSize.Height - _fitHeight) > 8)
+        if (IsVisible && Math.Abs(ContentRoot.DesiredSize.Height - _fitContent) > 8)
             PositionNearCursor();
     }
 
@@ -361,6 +530,11 @@ public partial class PanelWindow : Window
                 _rows.Add(row);
                 FansHost.Children.Add(row.Root);
             }
+
+            // Two cards per row; the gap goes between the columns and between the rows, not around the outside.
+            int rows = (fans.Count + 1) / 2;
+            for (int i = 0; i < _rows.Count; i++)
+                _rows[i].Root.Margin = new Thickness(0, 0, i % 2 == 0 && i + 1 < fans.Count ? 8 : 0, i / 2 + 1 < rows ? 8 : 0);
         }
 
         FansSection.Visibility = fans.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -369,7 +543,7 @@ public partial class PanelWindow : Window
     private FanRow BuildFanRow(FanInfo fan)
     {
         // Same vertical rhythm as the system cards, so the two rows line up.
-        var card = new Border { Style = (Style)FindResource("Card"), Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 0, 8, 0) };
+        var card = new Border { Style = (Style)FindResource("Card"), Padding = new Thickness(10, 9, 10, 9) };
         var grid = new Grid();
         card.Child = grid;
         for (int i = 0; i < 5; i++)
@@ -423,6 +597,7 @@ public partial class PanelWindow : Window
         CardNet.Visibility = BlockVisibility("network");
         CardDisk.Visibility = BlockVisibility("storage");
         CardPower.Visibility = BlockVisibility("power");
+        LayoutCardMargins();
 
         CardCpu.Sub = Format.Pct(s.CpuLoad);
         CardCpu.Value = s.CpuClockMhz is float clock ? $"{clock / 1000:0.0#} GHz" : "—";
@@ -464,12 +639,14 @@ public partial class PanelWindow : Window
         TopAppsSection.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         if (!any)
             return;
-        int shown = _topExpanded ? snapshot.TopProcesses.Count : Math.Min(3, snapshot.TopProcesses.Count);
-        TopAppsToggle.Content = _topExpanded ? "收起" : $"展开 {snapshot.TopProcesses.Count - 3}";
-        TopAppsToggle.Visibility = snapshot.TopProcesses.Count > 3 ? Visibility.Visible : Visibility.Collapsed;
+        int collapsedRows = _layout.TopApps;
+        int shown = _topExpanded ? snapshot.TopProcesses.Count : Math.Min(collapsedRows, snapshot.TopProcesses.Count);
+        TopAppsToggle.Content = _topExpanded ? "收起" : $"展开 {snapshot.TopProcesses.Count - collapsedRows}";
+        TopAppsToggle.Visibility = snapshot.TopProcesses.Count > collapsedRows ? Visibility.Visible : Visibility.Collapsed;
         TopAppsHost.Children.Clear();
+        double nameWidth = _layout.TwoColumns ? 92 : 130;
         for (int i = 0; i < shown; i++)
-            TopAppsHost.Children.Add(BuildProcRow(snapshot.TopProcesses[i]));
+            TopAppsHost.Children.Add(BuildProcRow(snapshot.TopProcesses[i], nameWidth));
     }
 
     private void OnTopAppsToggle(object sender, RoutedEventArgs e)
@@ -480,10 +657,10 @@ public partial class PanelWindow : Window
             PositionNearCursor();
     }
 
-    private static FrameworkElement BuildProcRow(ProcInfo process)
+    private static FrameworkElement BuildProcRow(ProcInfo process, double nameWidth)
     {
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(nameWidth) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
 
