@@ -1,0 +1,53 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:charts="using:Fanito.UI.Charts"
+             x:Class="Fanito.UI.Panel.FanCardView">
+
+  <!-- 一路风扇：名字、当前转速、一行来源说明、转速条；手动档在末尾多一条滑杆。 -->
+  <Border Background="{DynamicResource CardBackground}"
+          BorderBrush="{DynamicResource CardBorder}"
+          BorderThickness="1"
+          CornerRadius="10"
+          Padding="10,9">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+      <TextBlock x:Name="NameText" FontSize="12" Foreground="{DynamicResource TextSecondary}" />
+      <TextBlock x:Name="ValueText"
+                 Grid.Row="1"
+                 Margin="0,1,0,0"
+                 FontSize="15"
+                 FontWeight="SemiBold"
+                 Foreground="{DynamicResource TextPrimary}" />
+      <TextBlock x:Name="StatsText"
+                 Grid.Row="2"
+                 FontSize="12"
+                 Foreground="{DynamicResource TextSecondary}"
+                 TextTrimming="CharacterEllipsis" />
+      <charts:FanBar x:Name="Bar"
+                     Grid.Row="3"
+                     Height="8"
+                     Margin="0,6,0,3"
+                     TrackBrush="{DynamicResource Divider}"
+                     FillBrush="{DynamicResource SeriesFan}"
+                     MarkerBrush="{DynamicResource TextPrimary}" />
+      <Grid x:Name="ManualPanel"
+            Grid.Row="4"
+            Margin="0,4,0,-3"
+            ColumnDefinitions="*,40"
+            IsVisible="False">
+        <Slider x:Name="SpeedSlider"
+                Minimum="0"
+                Maximum="100"
+                TickFrequency="1"
+                IsSnapToTickEnabled="True"
+                VerticalAlignment="Center" />
+        <TextBlock x:Name="ManualLabel"
+                   Grid.Column="1"
+                   FontSize="12"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimary}"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

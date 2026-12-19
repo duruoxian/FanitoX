@@ -36,11 +36,9 @@ internal static class Program
         if (options.Probe)
             return Probe(paths, options);
 
+        // 离屏出图：Avalonia.Headless + Skia 直接把面板画成 PNG，不经过桌面，写完即退出。
         if (options.RenderDir is not null)
-        {
-            Console.Error.WriteLine($"--render-dir={options.RenderDir}：离屏截图流水线尚未接线。");
-            return ExitCodes.NotImplemented;
-        }
+            return UI.Panel.HeadlessRender.Run(options.RenderDir);
 
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Fanito.UI.Panel.ProcRowView">
+
+  <!-- 一行进程：名字、按百分比填充的条、右对齐的百分比。 -->
+  <Grid Margin="0,3" ColumnDefinitions="130,*,52">
+    <TextBlock x:Name="NameText"
+               VerticalAlignment="Center"
+               FontSize="13"
+               Foreground="{DynamicResource TextPrimary}"
+               TextTrimming="CharacterEllipsis" />
+    <Border Grid.Column="1"
+            Height="8"
+            Margin="0,0,10,0"
+            CornerRadius="4"
+            Background="{DynamicResource Divider}"
+            VerticalAlignment="Center">
+      <Grid x:Name="FillHost" ColumnDefinitions="0.2*,99.8*">
+        <Border Background="{DynamicResource Accent}" CornerRadius="4" />
+      </Grid>
+    </Border>
+    <TextBlock x:Name="PercentText"
+               Grid.Column="2"
+               FontSize="12"
+               Foreground="{DynamicResource TextSecondary}"
+               HorizontalAlignment="Right"
+               VerticalAlignment="Center" />
+  </Grid>
+</UserControl>
