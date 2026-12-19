@@ -16,7 +16,8 @@ public partial class StatCard : UserControl
 
     public string Sub { set => SubText.Text = value; }
 
-    public Brush SeriesBrush { set => Spark.SeriesBrush = value; }
+    /// <summary>Theme key of the line's colour, resolved like a DynamicResource so a theme switch recolours the card.</summary>
+    public string SeriesKey { set => Spark.SetResourceReference(Sparkline.SeriesBrushProperty, value); }
 
     public void SetSeries(Func<Sample, float?> getter, IReadOnlyList<Sample> window)
         => Spark.Values = window.Select(x => getter(x) is float v && float.IsFinite(v) ? (double?)v : null).ToList();

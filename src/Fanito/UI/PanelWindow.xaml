@@ -16,7 +16,8 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         SourceInitialized="OnSourceInitialized"
-        Deactivated="OnDeactivated">
+        Deactivated="OnDeactivated"
+        Closing="OnClosing">
     <!-- No caption and no frame. A frameless window is not rounded by default, so OnSourceInitialized asks for it.
          Keep WindowChrome out of this window: with GlassFrameThickness 0 it sets a rectangular window region that
          defeats the rounding, and with any other value WPF renders all text without ClearType. -->

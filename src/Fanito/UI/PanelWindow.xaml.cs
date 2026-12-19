@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -54,6 +55,8 @@ public partial class PanelWindow : Window
     private readonly App _app;
     private readonly List<FanRow> _rows = new();
     private readonly List<LegendItem> _legend = new();
+    private readonly List<(FrameworkElement Section, double Gap)> _mainOrder = new();
+    private readonly List<(FrameworkElement Section, double Gap)> _sideOrder = new();
     private IReadOnlyList<Sample> _window = Array.Empty<Sample>();
     private FanInfo[] _rowFans = Array.Empty<FanInfo>();
     private StatCard[] _cards = Array.Empty<StatCard>();
@@ -61,8 +64,7 @@ public partial class PanelWindow : Window
     private DateTime _hiddenAt = DateTime.MinValue;
     private System.Drawing.Point? _anchor;
     private PanelLayout _layout = Layouts[0];
-    private PanelLayout _loggedLayout = Layouts[0];
-    private double _fitHeight;
+    private PanelLayout? _loggedLayout;
     private double _fitContent;
     private bool _syncing;
     private bool _initialized;
@@ -75,17 +77,17 @@ public partial class PanelWindow : Window
         HeaderGlyph.Fill = Res<Brush>("TextPrimary");
 
         CardCpu.Title = "CPU";
-        CardCpu.SeriesBrush = Res<Brush>("SeriesCpu");
+        CardCpu.SeriesKey = "SeriesCpu";
         CardMem.Title = "内存";
-        CardMem.SeriesBrush = Res<Brush>("SeriesBattery");
+        CardMem.SeriesKey = "SeriesBattery";
         CardGpu.Title = "GPU";
-        CardGpu.SeriesBrush = Res<Brush>("SeriesGpu");
+        CardGpu.SeriesKey = "SeriesGpu";
         CardNet.Title = "网络";
-        CardNet.SeriesBrush = Res<Brush>("SeriesFan");
+        CardNet.SeriesKey = "SeriesFan";
         CardDisk.Title = "存储";
-        CardDisk.SeriesBrush = Res<Brush>("SeriesSsd");
+        CardDisk.SeriesKey = "SeriesSsd";
         CardPower.Title = "电源";
-        CardPower.SeriesBrush = Res<Brush>("SeriesGpu");
+        CardPower.SeriesKey = "SeriesGpu";
         _cards = new[] { CardCpu, CardMem, CardGpu, CardNet, CardDisk, CardPower };
 
         BuildLegend();
@@ -161,6 +163,14 @@ public partial class PanelWindow : Window
 
     private void OnDeactivated(object sender, EventArgs e) => HidePanel();
 
+    // The app keeps running in the tray, so the panel is only ever hidden: once closed, a Window cannot be
+    // shown again. A shutdown close is not cancellable and goes through regardless.
+    private void OnClosing(object sender, CancelEventArgs e)
+    {
+        e.Cancel = true;
+        HidePanel();
+    }
+
     private void OnSourceInitialized(object sender, EventArgs e)
     {
         // Without a frame Windows 11 leaves the corners square unless the window asks for rounding.
@@ -186,7 +196,7 @@ public partial class PanelWindow : Window
         _layout = ChooseLayout(maxHeight);
         Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
         _fitContent = NaturalHeight(Width);
-        Height = _fitHeight = Math.Min(maxHeight, Math.Ceiling(_fitContent));
+        Height = Math.Min(maxHeight, Math.Ceiling(_fitContent));
 
         double left = Math.Clamp(cursor.X / scale - Width + 24, workLeft + 8, Math.Max(workLeft + 8, workRight - Width - 8));
         Left = left;
@@ -248,16 +258,18 @@ public partial class PanelWindow : Window
     /// <summary>Stacks the sections in one column, or splits them in two so the panel fits a short screen.</summary>
     private void ArrangeColumns(bool twoColumns)
     {
+        // Both columns first: a section can only move to the other column once it has been let go of.
         MainColumn.Children.Clear();
         SideStack.Children.Clear();
         if (twoColumns)
         {
-            Stack(SideStack, (FansSection, 0), (Cards, 10));
-            Stack(MainColumn, (TempChartCard, 0), (FanChartSection, 8), (TopAppsSection, 8));
+            Stack(SideStack, _sideOrder, (FansSection, 0), (Cards, 10));
+            Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (TopAppsSection, 8));
         }
         else
         {
-            Stack(MainColumn, (TempChartCard, 0), (FanChartSection, 8), (FansSection, 10), (Cards, 4), (TopAppsSection, 8));
+            Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (FansSection, 10), (Cards, 4), (TopAppsSection, 8));
+            Stack(SideStack, _sideOrder);
         }
 
         // The side column has to be visible before it is measured: a collapsed element reports no height.
@@ -266,6 +278,7 @@ public partial class PanelWindow : Window
         SideStack.Visibility = twoColumns ? Visibility.Visible : Visibility.Collapsed;
         Cards.Columns = twoColumns ? 2 : 3;
         LayoutCardMargins();
+        ApplyGaps();
 
         if (twoColumns)
         {
@@ -277,13 +290,28 @@ public partial class PanelWindow : Window
         }
     }
 
-    private static void Stack(Panel column, params (FrameworkElement Section, double Gap)[] sections)
+    /// <summary>Moves the sections, in this order, into one column and remembers the gaps that go above them.</summary>
+    private static void Stack(Panel column, List<(FrameworkElement Section, double Gap)> order, params (FrameworkElement Section, double Gap)[] sections)
     {
-        for (int i = 0; i < sections.Length; i++)
-        {
-            var (section, gap) = sections[i];
-            section.Margin = new Thickness(0, i == 0 ? 0 : gap, 0, 0);
+        order.Clear();
+        order.AddRange(sections);
+        column.Children.Clear();
+        foreach (var (section, _) in sections)
             column.Children.Add(section);
+    }
+
+    /// <summary>Puts each gap above its section, skipping collapsed ones so a missing fan strip or block row leaves no hole.</summary>
+    private void ApplyGaps()
+    {
+        foreach (var order in new[] { _mainOrder, _sideOrder })
+        {
+            bool first = true;
+            foreach (var (section, gap) in order)
+            {
+                section.Margin = new Thickness(0, first ? 0 : gap, 0, 0);
+                if (section.Visibility != Visibility.Collapsed)
+                    first = false;
+            }
         }
     }
 
@@ -307,6 +335,9 @@ public partial class PanelWindow : Window
         int rows = (visible.Count + columns - 1) / columns;
         for (int i = 0; i < visible.Count; i++)
             visible[i].Margin = new Thickness(0, 0, i % columns == columns - 1 ? 0 : 8, i / columns == rows - 1 ? 0 : 8);
+
+        // With every block hidden the grid itself has to go, or its gap stays behind as an empty band.
+        Cards.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---- event handlers -----------------------------------------------------------------------------------
@@ -466,8 +497,12 @@ public partial class PanelWindow : Window
         UpdateCards(snapshot);
         UpdateTopApps(snapshot);
 
-        // Grow or shrink with the content (e.g. when fans appear) without moving on every tick.
-        if (IsVisible && Math.Abs(ContentRoot.DesiredSize.Height - _fitContent) > 8)
+        ApplyGaps();
+
+        // Grow or shrink with the content (e.g. when fans appear) without moving on every tick. The height is
+        // measured here rather than read off DesiredSize, which only changes at the next layout pass: otherwise
+        // the panel would lag one refresh behind and briefly show its scrollbar.
+        if (IsVisible && Math.Abs(NaturalHeight(Width) - _fitContent) > 8)
             PositionNearCursor();
     }
 
@@ -558,10 +593,13 @@ public partial class PanelWindow : Window
         for (int i = 0; i < 5; i++)
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var name = new TextBlock { Text = fan.Name, FontSize = 12, Foreground = Res<Brush>("TextSecondary") };
+        // The rows outlive a theme switch, so their colours are resource references rather than fixed brushes.
+        var name = new TextBlock { Text = fan.Name, FontSize = 12 };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
         var value = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 1, 0, 0) };
         Grid.SetRow(value, 1);
-        var stats = new TextBlock { FontSize = 12, Foreground = Res<Brush>("TextSecondary"), TextTrimming = TextTrimming.CharacterEllipsis };
+        var stats = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        stats.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
         Grid.SetRow(stats, 2);
         var bar = new FanBar { Height = 8, Margin = new Thickness(0, 6, 0, 3) };
         Grid.SetRow(bar, 3);
