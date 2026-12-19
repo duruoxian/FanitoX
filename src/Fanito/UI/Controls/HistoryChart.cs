@@ -99,15 +99,21 @@ public sealed class HistoryChart : FrameworkElement
 
         var gridPen = new Pen(ThemeManager.Get<Brush>("GridLine"), 1);
         gridPen.Freeze();
-        // Short charts (the fan strip) only get room for the top and bottom label.
-        int divisions = ActualHeight < 90 ? 2 : 4;
+        // Short charts (the fan strip) only get room for the top and bottom gridline and label.
+        bool shortChart = ActualHeight < 90;
+        int divisions = shortChart ? 1 : 4;
         for (int k = 0; k <= divisions; k++)
         {
             double value = min + (max - min) * k / divisions;
             double y = Math.Round(plotH * (1 - (double)k / divisions)) + 0.5;
             dc.DrawLine(gridPen, new Point(0, y), new Point(plotW, y));
             var label = new FormattedText(value.ToString(YFormat, CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 10, secondary, ppd);
-            dc.DrawText(label, new Point(plotW + 6, Math.Clamp(y - label.Height / 2, 0, h - label.Height)));
+            // Tall charts centre each label on its gridline. The short chart is too tight for that: its top label
+            // is clamped to just below the top gridline, and its bottom label is lifted to just above the bottom one.
+            double labelY = Math.Clamp(y - label.Height / 2, 0, h - label.Height);
+            if (shortChart && k == 0)
+                labelY = y - label.Height;
+            dc.DrawText(label, new Point(plotW + 6, labelY));
         }
 
         foreach (var s in series)
