@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fanito
+GenericName=风扇与温度监控
+Comment=查看风扇转速、温度与 PWM，支持手动接管风扇
+Exec=~/.local/bin/fanito
+Icon=fanito
+Terminal=false
+Categories=Utility;System;
+StartupNotify=false
+Keywords=fan;fanito;temperature;hwmon;monitor;

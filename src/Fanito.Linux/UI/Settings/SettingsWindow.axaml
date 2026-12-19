@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Fanito.UI.Settings"
+        x:Class="Fanito.UI.Settings.SettingsWindow"
+        Title="Fanito 设置"
+        Width="560" Height="660"
+        MinWidth="440" MinHeight="420"
+        Background="{DynamicResource Background}"
+        WindowStartupLocation="CenterScreen">
+
+  <!-- 设置窗口只负责外壳；卡片布局全部在 SettingsView 里，面板内嵌时复用同一份。 -->
+  <local:SettingsView x:Name="View" />
+
+</Window>

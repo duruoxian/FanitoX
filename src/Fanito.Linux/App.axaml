@@ -1,0 +1,34 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Fanito.App"
+             RequestedThemeVariant="Default">
+
+  <!--
+    主题画笔注册：Light.axaml / Dark.axaml 只放颜色与画刷键，按 ThemeVariant 分桶。
+    控件一律用 DynamicResource 引用，切换主题时无需重建控件树。
+    界面侧只往这两个文件加键，不改这里的结构。
+  -->
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <ResourceDictionary.MergedDictionaries>
+            <ResourceInclude Source="avares://fanito/UI/Chrome/Light.axaml" />
+          </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <ResourceDictionary.MergedDictionaries>
+            <ResourceInclude Source="avares://fanito/UI/Chrome/Dark.axaml" />
+          </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <!-- 全局样式：Fluent 打底，GlobalStyles.axaml 存放跨窗口的共用样式。 -->
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://fanito/UI/Chrome/GlobalStyles.axaml" />
+  </Application.Styles>
+
+</Application>

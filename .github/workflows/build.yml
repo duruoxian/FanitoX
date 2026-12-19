@@ -1,19 +1,150 @@
-name: build
+# Fanito 构建与发布流水线
+# 触发：push 到 main / linux-port（各编一遍两端产物）、push 标签 v*（发版）、手动 workflow_dispatch。
+# 产物：Fanito-0.2.0-linux-x64.tar.gz（Linux 自包含 + 安装脚本）、Fanito-0.2.0-win-x64.zip（Windows 自包含）。
+name: build-and-release
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches:
+      - main
+      - linux-port
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# 发版要把两个包传到 Release，需要仓库写权限。
+permissions:
+  contents: write
+
+# 同一分支/标签重复推送时取消上一轮未跑完的构建，省 Actions 额度；标签构建不取消，避免发版中途被打断。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
 
 jobs:
-  build:
+  # ---------------------------------------------------------------- Linux
+  linux:
+    name: Linux x64 自包含包
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取源码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET SDK 10.0.x
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 发布 Avalonia 版（linux-x64，自包含）
+        run: >
+          dotnet publish src/Fanito.Linux/Fanito.Linux.csproj
+          -c Release -r linux-x64 --self-contained true
+          -o dist/linux
+
+      # 发布目录里补上安装脚本与桌面资源，解包后直接 ./install.sh 就能装；
+      # 图标由另一个代理产出，缺失时只提示不中断构建（构建必须保持能绿）。
+      - name: 把安装脚本与桌面资源放进发布目录
+        run: |
+          set -eu
+          cp packaging/install.sh dist/linux/install.sh
+          chmod +x dist/linux/install.sh
+          mkdir -p dist/linux/packaging
+          cp packaging/fanito.desktop dist/linux/packaging/
+          if [ -f packaging/fanito-512.png ]; then
+            cp packaging/fanito-512.png dist/linux/packaging/
+          else
+            echo "::warning::packaging/fanito-512.png 不存在，发布包内不含图标"
+          fi
+          if [ -d packaging/udev ]; then
+            cp -r packaging/udev dist/linux/packaging/
+          fi
+          ls -l dist/linux
+
+      - name: 打 tar.gz（包内顶层就是程序目录）
+        run: tar -czf Fanito-0.2.0-linux-x64.tar.gz -C dist/linux .
+
+      - name: 上传 Linux 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fanito-0.2.0-linux-x64
+          path: Fanito-0.2.0-linux-x64.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Windows
+  windows:
+    name: Windows x64 自包含包
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: 取源码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET SDK 10.0.x
+        uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
-      - name: Build app
-        run: dotnet build src\Fanito\Fanito.csproj -c Release --nologo
-      - name: Build probe
-        run: dotnet build tools\Probe\Probe.csproj -c Release --nologo
+          dotnet-version: '10.0.x'
+
+      - name: 发布 WPF 版（win-x64，自包含）
+        run: >
+          dotnet publish src/Fanito/Fanito.csproj
+          -c Release -r win-x64 --self-contained true
+          -o dist/win
+
+      - name: 打 zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/win/* -DestinationPath Fanito-0.2.0-win-x64.zip -Force
+
+      - name: 上传 Windows 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fanito-0.2.0-win-x64
+          path: Fanito-0.2.0-win-x64.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- 发版
+  release:
+    name: 发布 Release
+    needs:
+      - linux
+      - windows
+    # 只在推 v* 标签时发版；分支推送只跑上面两个构建。
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取源码（发版说明正文是仓库里的文件）
+        uses: actions/checkout@v4
+
+      # 发版说明由文档代理写在 artifacts/release-notes-0.2.0.md；缺文件就早点失败，别发一个空正文的 Release。
+      - name: 检查发版说明
+        run: |
+          test -f artifacts/release-notes-0.2.0.md \
+            || { echo "::error::缺少 artifacts/release-notes-0.2.0.md（该目录在 .gitignore 中，需 git add -f 提交）"; exit 1; }
+
+      - name: 下载 Linux 安装包
+        uses: actions/download-artifact@v4
+        with:
+          name: Fanito-0.2.0-linux-x64
+          path: artifacts
+
+      - name: 下载 Windows 安装包
+        uses: actions/download-artifact@v4
+        with:
+          name: Fanito-0.2.0-win-x64
+          path: artifacts
+
+      - name: 创建 Release 并附上两个包
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Fanito 0.2.0
+          body_path: artifacts/release-notes-0.2.0.md
+          files: |
+            artifacts/Fanito-0.2.0-linux-x64.tar.gz
+            artifacts/Fanito-0.2.0-win-x64.zip
+          prerelease: false
+          draft: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
