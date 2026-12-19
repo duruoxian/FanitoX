@@ -31,6 +31,7 @@ public sealed class LinuxSingleInstance : ISingleInstance
     private readonly string _directory;
     private readonly string _lockPath;
     private readonly string _socketPath;
+    private readonly object _gate = new();
 
     private FileStream? _lockStream;
     private Socket? _listener;
@@ -276,6 +277,8 @@ public sealed class LinuxSingleInstance : ISingleInstance
                 var command = await ReadCommandAsync(stream, token).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(command))
                     return;
+                if (command.Length > MaxCommandLength)
+                    command = command[..MaxCommandLength];
 
                 try
                 {
@@ -364,57 +367,61 @@ public sealed class LinuxSingleInstance : ISingleInstance
 
     private void ReleaseResources()
     {
-        if (_processExitHandler is not null)
+        // Dispose 与 ProcessExit 可能同时进来；清理要幂等，第二次看到全是 null。
+        lock (_gate)
         {
-            try
+            if (_processExitHandler is not null)
             {
-                AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;
-            }
-            catch
-            {
-            }
+                try
+                {
+                    AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;
+                }
+                catch
+                {
+                }
 
-            _processExitHandler = null;
-        }
-
-        var lifetime = Interlocked.Exchange(ref _lifetime, null);
-        if (lifetime is not null)
-        {
-            try
-            {
-                lifetime.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
+                _processExitHandler = null;
             }
 
-            lifetime.Dispose();
-        }
-
-        var listener = Interlocked.Exchange(ref _listener, null);
-        if (listener is not null)
-        {
-            try
+            var lifetime = Interlocked.Exchange(ref _lifetime, null);
+            if (lifetime is not null)
             {
-                listener.Dispose();
+                try
+                {
+                    lifetime.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                lifetime.Dispose();
             }
-            catch (ObjectDisposedException)
+
+            var listener = Interlocked.Exchange(ref _listener, null);
+            if (listener is not null)
             {
+                try
+                {
+                    listener.Dispose();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             }
-        }
 
-        var lockStream = Interlocked.Exchange(ref _lockStream, null);
-        var wasPrimary = _primary;
-        _primary = false;
+            var lockStream = Interlocked.Exchange(ref _lockStream, null);
+            var wasPrimary = _primary;
+            _primary = false;
 
-        // 先关句柄再删文件：Windows 上打开中的文件删不掉（Linux 上 unlink 打开中的文件虽然可以，
-        // 但顺序统一后两边行为一致，测试也能在 Windows 上跑）。
-        lockStream?.Dispose();
+            // 先关句柄再删文件：Windows 上打开中的文件删不掉（Linux 上 unlink 打开中的文件虽然可以，
+            // 但顺序统一后两边行为一致，测试也能在 Windows 上跑）。
+            lockStream?.Dispose();
 
-        if (wasPrimary)
-        {
-            TryDelete(_socketPath);
-            TryDelete(_lockPath);
+            if (wasPrimary)
+            {
+                TryDelete(_socketPath);
+                TryDelete(_lockPath);
+            }
         }
     }
 
