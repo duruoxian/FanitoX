@@ -238,14 +238,15 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
 
             _manualPercent = clamped;
-            _mode = FanMode.Manual;
 
             if (_readOnlyReason is not null)
                 return Task.CompletedTask;
 
             if (HasWritableHwmon())
             {
-                TryWriteManual(clamped);
+                if (TryWriteManual(clamped))
+                    _mode = FanMode.Manual;
+
                 return Task.CompletedTask;
             }
 
@@ -406,7 +407,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
         if (_readOnlyReason is not null)
             return false;
 
-        if (_manual && _appliedPercent == percent)
+        if (_manual && _appliedPercent == percent && ReadManualLocked())
             return true;
 
         var targets = _channels.Where(c => c.CanControl).ToList();
