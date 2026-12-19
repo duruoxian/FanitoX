@@ -61,6 +61,9 @@ public partial class App : Application
         IsDemo = e.Args.Contains("--demo");
         NoElevate = e.Args.Contains("--no-elevate");
         string prefix = IsDemo ? "Fanito.Demo." : NoElevate ? "Fanito.NoElevate." : "Fanito.";
+        // A render run is a tool, not an app instance: several may run at once and none should summon a running copy.
+        if (e.Args.Any(arg => arg.StartsWith("--render-dir=", StringComparison.OrdinalIgnoreCase)))
+            prefix += $"Render{Environment.ProcessId}.";
         Log($"start: args=[{string.Join(" ", e.Args)}] admin={Elevation.IsAdmin()}");
 
         if (e.Args.Contains("--exit"))
