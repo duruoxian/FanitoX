@@ -12,6 +12,9 @@ namespace Fanito.Platform.Linux;
 /// </summary>
 public sealed class LinuxHistoryStore : IHistoryStore
 {
+    /// <summary>2 = FanValues 的单位随每项 FanValuesArePercent 标记（旧版是 0–100 占空比，没有标记）。</summary>
+    private const int HistoryFormatVersion = 2;
+
     private static readonly TimeSpan MaxAge = TimeSpan.FromHours(1) + TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan FileStep = TimeSpan.FromSeconds(2);
@@ -122,9 +125,17 @@ public sealed class LinuxHistoryStore : IHistoryStore
             if (string.IsNullOrWhiteSpace(json))
                 return;
 
-            var loaded = JsonSerializer.Deserialize<List<SensorSnapshot>>(json);
+            var loaded = ReadSamples(json, out bool legacyUnits);
             if (loaded is null || loaded.Count == 0)
                 return;
+
+            // 旧版把 pwm 占空比（0–100）写进 FanValues，没有单位/标记字段。无法逐点还原成 rpm，
+            // 只能丢掉这些风扇值保留温度曲线；否则 55% 会在 rpm 轴上被画成 55 rpm。
+            if (legacyUnits)
+            {
+                foreach (var sample in loaded)
+                    sample.FanValues = Array.Empty<float>();
+            }
 
             var cutoff = DateTime.Now - MaxAge;
             var fresh = new List<SensorSnapshot>(loaded.Count);
@@ -145,13 +156,55 @@ public sealed class LinuxHistoryStore : IHistoryStore
                     Trim(_points[^1].Time);
             }
 
-            if (migrated && _points.Count > 0)
+            if ((migrated || legacyUnits) && _points.Count > 0)
                 Save();
         }
         catch
         {
             // 旧文件损坏/无权限：当成空历史继续。
         }
+    }
+
+    /// <summary>
+/// 读历史文件。旧版是裸数组（FanValues 为 pwm 百分比），新版是 { version, samples }；
+/// 用 version 判断单位，旧数组没有版本字段时按 1 处理。
+/// </summary>
+    private static List<SensorSnapshot>? ReadSamples(string json, out bool legacyUnits)
+    {
+        legacyUnits = false;
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            legacyUnits = true;
+            return root.Deserialize<List<SensorSnapshot>>();
+        }
+
+        if (root.ValueKind != JsonValueKind.Object || !TryProperty(root, "samples", out var samples))
+            return null;
+
+        int version = 1;
+        if (TryProperty(root, "version", out var versionElement) && versionElement.TryGetInt32(out int value))
+            version = value;
+
+        legacyUnits = version < HistoryFormatVersion;
+        return samples.Deserialize<List<SensorSnapshot>>();
+    }
+
+    private static bool TryProperty(JsonElement element, string name, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 
     /// <summary>旧版本的历史位置（$XDG_DATA_HOME/fanito/history.json）。只用于一次性迁移。</summary>
@@ -206,7 +259,11 @@ public sealed class LinuxHistoryStore : IHistoryStore
                 copy = Downsample();
             }
 
-            var json = JsonSerializer.Serialize(copy);
+            var json = JsonSerializer.Serialize(new
+            {
+                version = HistoryFormatVersion,
+                samples = copy,
+            });
             // 历史是展示数据，仍然给 0600：同机其他用户没有理由读你的温度曲线。
             AtomicFile.Write(
                 path,

@@ -44,7 +44,8 @@ Linux 版（Avalonia 11.3.24 / net10.0）。面板、图表、设置页、托盘
 - 设置里的 `HwmonPath` 可指定 hwmon 目录，优先级低于构造参数与环境变量
   `FANITO_HWMON_PATH` / `FANITO_HWMON`；hwmon 路径只接受 `/sys` 下的目录，
   `/sys/class/hwmon/hwmonN` 这类符号链接会先解析到真实路径再校验前缀。
-- 历史里的 `FanValues` 统一是每路风扇的百分比（`pwmN` 折算成 0–100）；RPM 只出现在风扇行的读数里。
+- 历史里的 `FanValues` 统一是每路风扇的转速（`fanN_input`，rpm）；没有 `fanN_input` 的通道退回
+  `pwmN` 的百分比并带 `FanValuesArePercent` 标记，风扇图在全部通道都没有转速时才按 0–100 画。
 
 ## 运行时
 

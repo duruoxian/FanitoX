@@ -371,8 +371,18 @@ public partial class PanelView : UserControl
         if (sample.BatteryTemp is float battery)
             parts.Add("电池 " + PanelFormat.Temp(battery, Fahrenheit));
 
-        // FanValues 是转速（rpm），单位跟着 Windows 版写成 rpm，而不是百分比。
-        var speeds = sample.FanValues.Where(v => !float.IsNaN(v)).Select(v => $"{v:0} rpm").ToList();
+        // 有转速的通道写 rpm，只有 pwm 的通道按标记写 %。
+        var speeds = new List<string>();
+        for (int i = 0; i < sample.FanValues.Length; i++)
+        {
+            float value = sample.FanValues[i];
+            if (float.IsNaN(value))
+                continue;
+
+            bool percent = i < sample.FanValuesArePercent.Length && sample.FanValuesArePercent[i];
+            speeds.Add(value.ToString("0") + (percent ? "%" : " rpm"));
+        }
+
         if (speeds.Count > 0)
             parts.Add("风扇 " + string.Join(" / ", speeds));
 
@@ -475,38 +485,58 @@ public partial class PanelView : UserControl
             slot));
     }
 
+    /// <summary>该路风扇在当前窗口里有没有可画的点。</summary>
+    private bool HasHistoryValue(int index)
+        => _window.Any(point => index < point.Values.FanValues.Length && float.IsFinite(point.Values.FanValues[index]));
+
+    /// <summary>窗口里某一路的读数；没有或 NaN 给 0，只用于求轴上限。</summary>
+    private static double ValueAt(HistoryPoint point, int index)
+        => index < point.Values.FanValues.Length && float.IsFinite(point.Values.FanValues[index])
+            ? point.Values.FanValues[index]
+            : 0;
+
     private void UpdateFans(Snapshot snapshot)
     {
-        var rpmFans = snapshot.Fans.Select((fan, index) => (Fan: fan, Index: index)).Where(x => x.Fan.Rpm.HasValue).ToList();
-        FanChartSection.IsVisible = rpmFans.Count > 0;
-        if (rpmFans.Count > 0)
+        var allFans = snapshot.Fans.Select((fan, index) => (Fan: fan, Index: index)).ToList();
+        bool hasRpm = allFans.Any(x => x.Fan.Rpm.HasValue);
+
+        // 有转速就按 rpm 画；整机没有任何 fanN_input（只有 pwm）时退回旧的 0–100 百分比图，
+        // 免得这类机型在升级后整块风扇历史消失。
+        var chartFans = hasRpm
+            ? allFans.Where(x => x.Fan.Rpm.HasValue).ToList()
+            : allFans.Where(x => x.Fan.Percent.HasValue || HasHistoryValue(x.Index)).ToList();
+        FanChartSection.IsVisible = chartFans.Count > 0;
+        if (chartFans.Count > 0)
         {
-            // 历史里 FanValues 是每路风扇的转速（rpm），纵轴也按 rpm 画，与 Windows 版同一口径。
-            // 上限取窗口内最大转速的 1.1 倍：留出 10% 顶部余量，再把刻度向上取整到 500 rpm，
-            // 得到 2500/3000 这类读数（下限 1500，风扇还没转起来时不至于把曲线压扁）。
-            double peakRpm = 0;
-            foreach (var point in _window)
-            {
-                foreach (var x in rpmFans)
-                {
-                    if (x.Index < point.Values.FanValues.Length
-                        && float.IsFinite(point.Values.FanValues[x.Index])
-                        && point.Values.FanValues[x.Index] > peakRpm)
-                        peakRpm = point.Values.FanValues[x.Index];
-                }
-            }
-
-            // 历史窗口里可能还留着升级前的占空比旧点；当前读数也要算进上限，正在转的风扇不会被截顶。
-            foreach (var x in rpmFans)
-            {
-                if (x.Fan.Rpm is float rpm && rpm > peakRpm)
-                    peakRpm = rpm;
-            }
-
+            FanChartTitle.Text = hasRpm ? "风扇转速 · rpm" : "风扇转速 · %";
             FanChart.MinY = 0;
-            FanChart.MaxY = Math.Max(1500, Math.Ceiling(peakRpm * 1.1 / 500) * 500);
+            if (hasRpm)
+            {
+                // 上限取窗口内最大转速的 1.1 倍：留出 10% 顶部余量，再把刻度向上取整到 500 rpm，
+                // 得到 2500/3000 这类读数（下限 1500，风扇还没转起来时不至于把曲线压扁）。
+                double peakRpm = 0;
+                foreach (var point in _window)
+                {
+                    foreach (var x in chartFans)
+                        peakRpm = Math.Max(peakRpm, ValueAt(point, x.Index));
+                }
+
+                // 历史窗口里可能还留着升级前的占空比旧点；当前读数也要算进上限，正在转的风扇不会被截顶。
+                foreach (var x in chartFans)
+                {
+                    if (x.Fan.Rpm is float rpm && rpm > peakRpm)
+                        peakRpm = rpm;
+                }
+
+                FanChart.MaxY = Math.Max(1500, Math.Ceiling(peakRpm * 1.1 / 500) * 500);
+            }
+            else
+            {
+                FanChart.MaxY = 100;
+            }
+
             FanChart.YFormat = "0";
-            FanChart.Series = rpmFans
+            FanChart.Series = chartFans
                 .Select((x, k) => new ChartSeries(
                     x.Fan.Name,
                     _window
@@ -598,11 +628,11 @@ public partial class PanelView : UserControl
         CardNet.SetSeries(x => x.NetDownBps is double down ? (float)down : null, _window);
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
-        // 主值只留数字+单位；「已用」放回次行，和 Windows 版同一条主次结构。
+        // 主值只留数字+单位；「已用」放回次行。总容量放进标题行：116 DIP 的卡片放不下
+        // 「已用 62% · 1024 GiB」（会截成 10…），标题行「存储 · 1024 GiB」宽度只有 87 DIP，能完整显示。
+        CardDisk.Title = snapshot.DiskTotalGb > 0 ? $"存储 · {PanelFormat.Gb(snapshot.DiskTotalGb)} GiB" : "存储";
         CardDisk.Headline = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Gb(diskUsed)} GiB" : "—";
-        CardDisk.Caption = snapshot.DiskTotalGb > 0
-            ? $"已用 {PanelFormat.Pct(sample.DiskUsedPercent)} · {PanelFormat.Gb(snapshot.DiskTotalGb)} GiB"
-            : "";
+        CardDisk.Caption = snapshot.DiskTotalGb > 0 ? $"已用 {PanelFormat.Pct(sample.DiskUsedPercent)}" : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 
         // 主值：整机功耗（交流供电时用 TotalPowerW，电池供电时用放电功率），只留数字+单位。
@@ -682,6 +712,12 @@ public partial class PanelView : UserControl
 
     /// <summary>测试用：风扇转速图的纵轴上限，HeadlessRender 会核对它是否按 rpm 取。</summary>
     public double FanAxisMax => FanChart.MaxY;
+
+    /// <summary>测试用：只有 pwm 的机型是否仍显示风扇历史图。</summary>
+    public bool FanChartVisible => FanChartSection.IsVisible;
+
+    /// <summary>测试用：风扇图标题（rpm 或 %）。</summary>
+    public string FanChartHeader => FanChartTitle.Text ?? "";
 
     /// <summary>测试用：当前页脚里那行悬停读数。</summary>
     public string HoverText => HoverInfo.Text ?? "";

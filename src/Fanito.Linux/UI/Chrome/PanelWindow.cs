@@ -93,6 +93,20 @@ public sealed class PanelWindow : Window, IDisposable
 
     public void HidePanel() => Hide();
 
+/// <summary>
+/// 单实例转发的 --mode：路由已经在风扇控制器上应用成功，这里把面板档位同步过去再刷新。
+/// 否则下一次 RefreshAsync 会用旧的 _mode 覆盖模式条，界面与 pwm 实际档位对不上。
+/// </summary>
+public void ApplyExternalMode(FanMode mode)
+{
+    if (_disposed)
+        return;
+
+    _mode = mode;
+    _panel.Mode = mode;
+    _ = RefreshAsync();
+}
+
     private TimeSpan RefreshInterval()
         => TimeSpan.FromMilliseconds(Math.Clamp(_settings.RefreshIntervalMs, 300, 5000));
 

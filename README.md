@@ -72,7 +72,7 @@ Linux 版：`fanito --demo --render-dir=<目录>`（Avalonia Headless + Skia，�
 | --- | --- | --- |
 | 温度：CPU（Package 与各核）、GPU、SSD、电池的实时读数 | 已实现 | 已实现（hwmon / procfs / RAPL / power_supply） |
 | 温度历史 10 / 30 / 60 分钟，悬停看当时数值 | 已实现 | 已接线（历史写 `$XDG_STATE_HOME/fanito/thermal-history.json`，默认 30 分钟） |
-| 风扇转速与转速历史 | 已实现（LibreHardwareMonitor 与 HP BIOS WMI） | 转速读取已实现（hwmon）；风扇历史按每路百分比画，RPM 只在读数里 |
+| 风扇转速与转速历史 | 已实现（LibreHardwareMonitor 与 HP BIOS WMI） | 转速读取已实现（hwmon）；风扇历史按每路 rpm 画，刻度与悬停都用 rpm |
 | 风扇目标标记 | 已实现 | 未实现（面板只显示转速与百分比） |
 | 档位：自动 / 安静 / 均衡 / 强冷 / 手动 | 已实现 | 已实现（四档固定占空比） |
 | 手动模式 15 / 30 / 60 分钟后交还系统 | 已实现 | 未实现 |

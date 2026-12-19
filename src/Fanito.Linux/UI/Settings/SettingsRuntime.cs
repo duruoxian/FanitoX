@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Fanito.Core;
 using Fanito.UI.Settings.Notifications;
 using Fanito.UI.Settings.Tray;
 
@@ -50,7 +51,8 @@ public sealed class SettingsRuntime : IDisposable
     public static SettingsRuntime Start(
         SettingsContext context,
         Func<Window?>? panel = null,
-        Action? exit = null)
+        Action? exit = null,
+        Action<FanMode>? modeApplied = null)
     {
         var notifier = context.Notifier as AlertNotifier ?? new AlertNotifier(context.Paths);
         var tray = TrayHost.Start(context, panel, exit);
@@ -60,7 +62,7 @@ public sealed class SettingsRuntime : IDisposable
         alerts.Start();
 
         var arbitration = new FanArbitration(context.Fans, context.Settings);
-        var router = new SingleInstanceRouter(context, panel, exit);
+        var router = new SingleInstanceRouter(context, panel, exit, modeApplied);
 
         DispatcherTimer? timer = null;
         try

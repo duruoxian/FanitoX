@@ -150,7 +150,9 @@ public sealed class LinuxSensorSource : ISensorSource
 
         try
         {
-            snapshot.FanValues = ReadFanRpms(hwmon);
+            var fanValues = ReadFanValues(hwmon);
+            snapshot.FanValues = fanValues.Values;
+            snapshot.FanValuesArePercent = fanValues.ArePercent;
         }
         catch
         {
@@ -901,15 +903,15 @@ public sealed class LinuxSensorSource : ISensorSource
     // ---- 风扇 -----------------------------------------------------------
 
     /// <summary>
-    /// 收集每路风扇的转速（fanN_input，单位 rpm）。历史里的 FanValues 与 Windows 版同一约定：
-    /// 有转速就存转速，图表按 rpm 画、悬停也写 rpm。占空比只由 pwmN 在风扇行里单独显示，
-    /// 不参与历史曲线。没有 fanN_input 的通道写 NaN 占位，保持序号对齐，由下游跳过。
+    /// 收集每路风扇的读数。历史里的 FanValues 与 Windows 版同一约定：有 fanN_input 就存 rpm；
+    /// 只有 pwmN 的通道退回百分比（FanValuesArePercent 对应项为 true），风扇图在没有任何 rpm
+    /// 数据时才按 0–100 画。两者都没有写 NaN 占位，保持序号对齐，由下游跳过。
     /// HP 的 hwmon（name=hp）排在最前，保证序号与 LinuxFanController 的 pwm 序号一致。
     /// </summary>
-    private static float[] ReadFanRpms(IReadOnlyList<(string Path, string Name)> hwmon)
+    private static (float[] Values, bool[] ArePercent) ReadFanValues(IReadOnlyList<(string Path, string Name)> hwmon)
     {
         if (hwmon.Count == 0)
-            return Array.Empty<float>();
+            return (Array.Empty<float>(), Array.Empty<bool>());
 
         var ordered = hwmon
             .Select((entry, index) => (entry, index))
@@ -918,6 +920,7 @@ public sealed class LinuxSensorSource : ISensorSource
             .Select(x => x.entry);
 
         var values = new List<float>();
+        var arePercent = new List<bool>();
         foreach (var (dir, _) in ordered)
         {
             string[] files;
@@ -939,11 +942,32 @@ public sealed class LinuxSensorSource : ISensorSource
 
                 long index = FanNumber(file);
                 var rpm = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"fan{index}_input")) : null;
-                values.Add(rpm is long speed && speed >= 0 ? (float)speed : float.NaN);
+                if (rpm is long speed && speed >= 0)
+                {
+                    values.Add(speed);
+                    arePercent.Add(false);
+                    continue;
+                }
+
+                // 只有 pwmN 的机型保留旧的面板行为：存百分比并标记，悬停写 %。
+                var raw = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"pwm{index}")) : null;
+                if (raw is long pwm)
+                {
+                    values.Add((float)Math.Round(Math.Clamp(pwm, 0, PwmChannel.Maximum) * 100.0 / PwmChannel.Maximum, 1));
+                    arePercent.Add(true);
+                }
+                else
+                {
+                    values.Add(float.NaN);
+                    arePercent.Add(false);
+                }
             }
         }
 
-        return values.Count == 0 ? Array.Empty<float>() : values.ToArray();
+        if (values.Count == 0)
+            return (Array.Empty<float>(), Array.Empty<bool>());
+
+        return (values.ToArray(), arePercent.ToArray());
     }
 
     private static bool IsHp(string name)

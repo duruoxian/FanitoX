@@ -35,6 +35,12 @@ public sealed class SensorSnapshot
     public float? BatteryPowerW { get; set; }
     public float? TotalPowerW { get; set; }
     public float[] FanValues { get; set; } = Array.Empty<float>();
+
+    /// <summary>
+    /// FanValues 里对应项是不是百分比：没有 fanN_input、只有 pwmN 的通道为 true。
+    /// 与 Windows 版 Sample.FanValuesArePercent 同一含义；空数组表示全是 rpm。
+    /// </summary>
+    public bool[] FanValuesArePercent { get; set; } = Array.Empty<bool>();
 }
 
 /// <summary>一路风扇的读数（Linux 上是 hwmon 的 fanN_input 与 pwmN）。</summary>

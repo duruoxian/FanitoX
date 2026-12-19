@@ -379,6 +379,20 @@ public sealed class HistoryChart : Control
         return nice * magnitude;
     }
 
+    /// <summary>下一个整档步长：1→2→2.5→4→5→10。</summary>
+    private static double NextNiceStep(double step)
+    {
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(step)));
+        double normalized = step / magnitude;
+        double next = normalized < 1.5 ? 2
+            : normalized < 2.25 ? 2.5
+            : normalized < 3 ? 4
+            : normalized < 4.5 ? 5
+            : normalized < 6 ? 10
+            : 20;
+        return next * magnitude;
+    }
+
     /// <summary>
     /// 把 [min, max] 扩成整步长区间。温度 30–100 得到 20/40/60/80/100；短图不分段（只有上下两条线）。
     /// 与 Windows 版 HistoryChart 的算法一致，两平台同一量程下的刻度相同。
@@ -400,16 +414,20 @@ public sealed class HistoryChart : Control
         if (divisions == 1)
             return (min, max, 0, divisions);
 
-        double dataMax = max;
+        double dataMin = min, dataMax = max;
         double step = NiceStep((max - min) / divisions);
-        min = Math.Floor(min / step) * step;
-        max = min + divisions * step;
 
-        // 向下取整后的下限可能把上限挤出区间；整段往下挪一步，段数不变且盖住整个量程。
-        for (int guard = 0; max < dataMax - step * 0.001 && guard < 4; guard++)
+        // 下限按步长向下取整后，4 段可能盖不住 dataMax（例如 30–110、step 20 只到 100）。
+        // 这时把步长升到下一个整档再重算，始终保持 max = min + divisions*step、
+        // 网格线和标签都按同一个 step 画，最上面的刻度就是轴顶。
+        for (int guard = 0; guard < 8; guard++)
         {
-            min -= step;
-            max += step;
+            min = Math.Floor(dataMin / step) * step;
+            max = min + divisions * step;
+            if (max >= dataMax - step * 0.001)
+                break;
+
+            step = NextNiceStep(step);
         }
 
         if (max <= min)

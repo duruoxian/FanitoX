@@ -153,6 +153,36 @@ internal static class HeadlessRender
         Dispatcher.UIThread.RunJobs();
         probe.ProbeMetrics();
 
+        // 回归核对：整机只有 pwmN、没有 fanN_input 时，风扇历史仍按 0–100 画，而不是整块消失。
+        var pwmSample = DemoSnapshotFactory.Create(DemoTick, FanMode.Auto).Sample;
+        pwmSample.FanValues = new[] { 55f, 50f };
+        pwmSample.FanValuesArePercent = new[] { true, true };
+        var pwmSnapshot = new Snapshot
+        {
+            Sample = pwmSample,
+            Fans = DemoSnapshotFactory.Create(DemoTick, FanMode.Auto).Fans
+                .Select(fan => new FanState(fan.Id, fan.Name, null, fan.Percent, fan.Controllable, fan.Manual))
+                .ToArray(),
+        };
+        var pwmPanel = new PanelView { IsDemo = false, Mode = FanMode.Auto };
+        var pwmWindow = new Window
+        {
+            SystemDecorations = SystemDecorations.None,
+            Background = Brushes.Transparent,
+            Width = PanelView.NarrowWidth,
+            Height = 900,
+            Content = pwmPanel,
+        };
+        pwmWindow.Show();
+        pwmPanel.ApplyLayout(0);
+        pwmPanel.Update(pwmSnapshot, new[] { new HistoryPoint(pwmSample) });
+        pwmPanel.SetHoverIndex(0);
+        Dispatcher.UIThread.RunJobs();
+        Console.WriteLine(
+            $"percent fallback: visible={pwmPanel.FanChartVisible} title=\"{pwmPanel.FanChartHeader}\" " +
+            $"axis={pwmPanel.FanAxisMax:0} hover=\"{pwmPanel.HoverText}\"");
+        pwmWindow.Close();
+
         for (int i = 0; i < PanelView.Layouts.Length; i++)
         {
             var spec = PanelView.Layouts[i];

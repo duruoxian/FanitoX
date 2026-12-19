@@ -89,6 +89,7 @@ public static class DemoSnapshotFactory
         // 与 Windows 版 MonitorService 同一约定：历史里的 FanValues 存转速，没有转速才退回百分比。
         // 演示快照也按这个口径填，面板的风扇图才和真实采集同一条 rpm 纵轴。
         sample.FanValues = states.Select(fan => fan.Rpm ?? fan.Percent ?? float.NaN).ToArray();
+        sample.FanValuesArePercent = states.Select(fan => fan.Rpm is null && fan.Percent is not null).ToArray();
 
         return new Snapshot
         {

@@ -72,7 +72,12 @@ public partial class App : Application
                 desktop.MainWindow = _window;
 
                 // 托盘、超限提醒、仲裁定时器都在这里接上，不再只是声明。
-                _runtime = SettingsRuntime.Start(Context, () => _window, ExitApplication);
+                _runtime = SettingsRuntime.Start(
+                    Context,
+                    () => _window,
+                    ExitApplication,
+                    // 单实例 --mode 已在硬件上生效，还得把面板档位同步过去。
+                    mode => _window?.ApplyExternalMode(mode));
                 Services.SingleInstance.StartListening(_runtime.Router.Handle);
 
                 desktop.Exit += OnExit;

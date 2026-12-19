@@ -79,6 +79,20 @@ public sealed class HistoryChart : FrameworkElement
         return nice * magnitude;
     }
 
+    /// <summary>Next nice step: 1→2→2.5→4→5→10.</summary>
+    private static double NextNiceStep(double step)
+    {
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(step)));
+        double normalized = step / magnitude;
+        double next = normalized < 1.5 ? 2
+            : normalized < 2.25 ? 2.5
+            : normalized < 3 ? 4
+            : normalized < 4.5 ? 5
+            : normalized < 6 ? 10
+            : 20;
+        return next * magnitude;
+    }
+
     /// <summary>Sample index under a point (x relative to this element), or -1 when outside the plot.</summary>
     public int IndexAt(double x)
     {
@@ -125,14 +139,17 @@ public sealed class HistoryChart : FrameworkElement
         if (divisions > 1)
         {
             gridStep = NiceStep((dataMax - dataMin) / divisions);
-            min = Math.Floor(dataMin / gridStep) * gridStep;
-            max = min + divisions * gridStep;
-            // The rounded-down minimum can leave the top out of range; moving the window down one step
-            // keeps the number of divisions while covering the whole axis.
-            for (int guard = 0; max < dataMax - gridStep * 0.001 && guard < 4; guard++)
+            // Flooring the minimum can leave the top out of range (30–110 with step 20 only reaches 100).
+            // Raise the step to the next nice value instead of shifting the window: max stays equal to
+            // min + divisions*step, so the grid lines, labels and plotted curves share one scale.
+            for (int guard = 0; guard < 8; guard++)
             {
-                min -= gridStep;
-                max += gridStep;
+                min = Math.Floor(dataMin / gridStep) * gridStep;
+                max = min + divisions * gridStep;
+                if (max >= dataMax - gridStep * 0.001)
+                    break;
+
+                gridStep = NextNiceStep(gridStep);
             }
 
             if (max <= min)

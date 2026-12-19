@@ -237,7 +237,7 @@
             <!-- 风扇转速历史 -->
             <Border x:Name="FanChartSection" Classes="card" Padding="10,10,8,8" IsVisible="False">
               <StackPanel>
-                <TextBlock Classes="section" Text="风扇转速 · rpm" Margin="4,0,0,4" />
+                <TextBlock x:Name="FanChartTitle" Classes="section" Text="风扇转速 · rpm" Margin="4,0,0,4" />
                 <charts:HistoryChart x:Name="FanChart"
                                      Height="44"
                                      BarsMode="True"

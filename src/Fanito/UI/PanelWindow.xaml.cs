@@ -746,8 +746,10 @@ public partial class PanelWindow : Window
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
         // 主值只留数字+单位；「已用」放在次行，Linux 面板按同一条主次结构渲染。
+        // 总容量放标题行：116 DIP 卡片放不下「已用 41% · 477 GiB」，标题行「存储 · 477 GiB」能完整显示。
+        CardDisk.Title = snapshot.DiskTotalGb > 0 ? $"存储 · {Format.Gb(snapshot.DiskTotalGb)} GiB" : "存储";
         CardDisk.Sub = snapshot.DiskTotalGb > 0 ? Format.Gb(diskUsed) + " GiB" : "—";
-        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"已用 {Format.Pct(s.DiskUsedPercent)} · {Format.Gb(snapshot.DiskTotalGb)} GiB" : "";
+        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"已用 {Format.Pct(s.DiskUsedPercent)}" : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 
         // 主值：整机功耗（交流供电时用 TotalPowerW，电池供电时用放电功率），只留数字+单位。

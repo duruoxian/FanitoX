@@ -18,6 +18,10 @@
         SourceInitialized="OnSourceInitialized"
         Deactivated="OnDeactivated"
         Closing="OnClosing">
+    <!-- UseLayoutRounding is deliberately off. At 150% DPI it snapped every 1 DIP card border up to a whole
+         pixel, which made this panel 6 DIP taller than the same layout in the Linux panel (fixed row heights
+         made the content itself identical). Text still renders with ClearType; only element edges stop being
+         pixel-snapped, which is the price of the two platforms measuring the same DIP height. -->
     <!-- No caption and no frame. A frameless window is not rounded by default, so OnSourceInitialized asks for it.
          Keep WindowChrome out of this window: with GlassFrameThickness 0 it sets a rectangular window region that
          defeats the rounding, and with any other value WPF renders all text without ClearType. -->
@@ -221,8 +225,8 @@
         </Grid.ColumnDefinitions>
         <TextBlock x:Name="HoverInfo" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
         <StackPanel Grid.Column="1" Orientation="Horizontal">
-<Button Content="设置" Style="{StaticResource FooterButton}" Height="26" Click="OnSettingsClick" Margin="0,0,8,0" />
-                    <Button Content="退出" Style="{StaticResource FooterButton}" Height="26" Click="OnQuitClick" />
+            <Button Content="设置" Style="{StaticResource FooterButton}" Height="26" Click="OnSettingsClick" Margin="0,0,8,0" />
+            <Button Content="退出" Style="{StaticResource FooterButton}" Height="26" Click="OnQuitClick" />
         </StackPanel>
     </Grid>
 </Grid>

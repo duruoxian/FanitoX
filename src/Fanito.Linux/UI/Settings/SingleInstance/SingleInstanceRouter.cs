@@ -22,13 +22,19 @@ public sealed class SingleInstanceRouter
     private readonly SettingsContext _context;
     private readonly Func<Window?> _panel;
     private readonly Action _exit;
+    private readonly Action<FanMode>? _modeApplied;
     private Window? _settingsWindow;
 
-    public SingleInstanceRouter(SettingsContext context, Func<Window?>? panel = null, Action? exit = null)
+    public SingleInstanceRouter(
+        SettingsContext context,
+        Func<Window?>? panel = null,
+        Action? exit = null,
+        Action<FanMode>? modeApplied = null)
     {
         _context = context;
         _panel = panel ?? (static () => null);
         _exit = exit ?? ShutdownApplication;
+        _modeApplied = modeApplied;
     }
 
     /// <summary>最近一次 --mode 应用失败的原因；成功时为 null。</summary>
@@ -75,7 +81,12 @@ public sealed class SingleInstanceRouter
         }
 
         if (!string.IsNullOrWhiteSpace(mode))
-            await ApplyModeAsync(mode).ConfigureAwait(true);
+        {
+            // 只在硬件真正切档成功后同步面板，失败时让模式条保持与 pwm 一致。
+            var applied = await ApplyModeAsync(mode).ConfigureAwait(true);
+            if (applied is FanMode appliedMode)
+                _modeApplied?.Invoke(appliedMode);
+        }
 
         // --tab（或 settings 命令）一律打开设置页；面板与设置不叠在一起。
         if (!string.IsNullOrWhiteSpace(tab) || verb == "settings")
@@ -87,15 +98,16 @@ public sealed class SingleInstanceRouter
         ShowPanel();
     }
 
-    private async Task ApplyModeAsync(string raw)
+    private async Task<FanMode?> ApplyModeAsync(string raw)
     {
         if (!TryParseMode(raw, out var mode))
-            return;
+            return null;
 
         try
         {
             await _context.Fans.ApplyModeAsync(mode).ConfigureAwait(true);
             LastModeError = null;
+            return mode;
         }
         catch (Exception e) when (e is IOException
                                       or UnauthorizedAccessException
@@ -105,6 +117,7 @@ public sealed class SingleInstanceRouter
                                       or ObjectDisposedException)
         {
             LastModeError = e.Message;
+            return null;
         }
     }
 
