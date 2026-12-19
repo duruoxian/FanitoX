@@ -97,8 +97,13 @@ jobs:
             echo "::error::发布包里带了 PDB"
             exit 1
           fi
-          tar tvzf "$stage.tar.gz" | grep -qE '^-rwx.* install\.sh$' \
-            || { echo "::error::install.sh 在包里没有可执行位"; exit 1; }
+          # 断言 install.sh 带执行位：tar 的权限字段在行首、路径在行尾，
+          # 别用 "^-rwx.* install.sh$"（路径是 .../install.sh，前面没有空格）。
+          mode="$(tar tvzf "$stage.tar.gz" | awk '$NF ~ /install\.sh$/ { print $1; exit }')"
+          case "$mode" in
+            -???x*) ;;
+            *) echo "::error::install.sh 在包里没有可执行位（权限字段：${mode:-未找到}）"; exit 1 ;;
+          esac
 
       - name: 上传 Linux 安装包
         uses: actions/upload-artifact@v5
