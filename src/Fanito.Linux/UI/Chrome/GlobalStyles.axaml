@@ -1,6 +1,9 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+  <!-- 细滚动条挂在全局样式里，App.axaml 的 Style 列表不用动。 -->
+  <StyleInclude Source="avares://fanito/UI/Chrome/ThinScrollBar.axaml" />
+
   <!-- 跨窗口共用样式。骨架只留一个基准字号，界面侧继续往下加。 -->
   <Style Selector="Window">
     <Setter Property="FontSize" Value="13" />

@@ -1,0 +1,84 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!--
+    细滚动条：8 DIP 宽/高，透明轨道，滑块是 4 半径的胶囊。
+    颜色只取 ScrollThumb，靠 Opacity 区分状态：常态 0.30、悬停 0.50、拖动 0.65。
+    纵横各一套模板：纵向要把 Track 的 IsDirectionReversed 打开（值向下增），
+    横向保持默认；Track 自己按视口比例算滑块长度并排布。
+
+    滑块不用 ControlTheme + StaticResource（模板解析期拿不到本文件的资源，会退回 Fluent 的胖滑块），
+    直接在模板里给 Thumb 设 Template，状态用 /template/ 选择器压上去。
+  -->
+  <Style Selector="ScrollBar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb">
+    <Setter Property="Opacity" Value="0.30" />
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb:pointerover">
+    <Setter Property="Opacity" Value="0.50" />
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb:pressed">
+    <Setter Property="Opacity" Value="0.65" />
+  </Style>
+
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Track Name="PART_Track"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 Orientation="Vertical"
+                 IsDirectionReversed="True">
+            <Thumb MinWidth="8" MinHeight="8">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="{DynamicResource ScrollThumb}"
+                          CornerRadius="4" />
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="8" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Track Name="PART_Track"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 Orientation="Horizontal">
+            <Thumb MinWidth="8" MinHeight="8">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="{DynamicResource ScrollThumb}"
+                          CornerRadius="4" />
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+</Styles>
