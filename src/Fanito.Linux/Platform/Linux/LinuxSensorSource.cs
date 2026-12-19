@@ -150,7 +150,7 @@ public sealed class LinuxSensorSource : ISensorSource
 
         try
         {
-            snapshot.FanValues = ReadFanPercents(hwmon);
+            snapshot.FanValues = ReadFanRpms(hwmon);
         }
         catch
         {
@@ -901,13 +901,12 @@ public sealed class LinuxSensorSource : ISensorSource
     // ---- 风扇 -----------------------------------------------------------
 
     /// <summary>
-    /// 收集每路风扇的百分比（fanN_input 同目录的 pwmN 折算成 0–100）。
-    /// 面板的「风扇 xx%」、风扇图 0–100 纵轴、历史里的 FanValues 都按百分比约定，
-    /// 这里不能塞 RPM（否则 3000 RPM 会被画到 0–100 轴外）。没有 pwm 的通道写 NaN 占位，
-    /// 保持与 fanN_input 的序号对齐，由下游跳过。
+    /// 收集每路风扇的转速（fanN_input，单位 rpm）。历史里的 FanValues 与 Windows 版同一约定：
+    /// 有转速就存转速，图表按 rpm 画、悬停也写 rpm。占空比只由 pwmN 在风扇行里单独显示，
+    /// 不参与历史曲线。没有 fanN_input 的通道写 NaN 占位，保持序号对齐，由下游跳过。
     /// HP 的 hwmon（name=hp）排在最前，保证序号与 LinuxFanController 的 pwm 序号一致。
     /// </summary>
-    private static float[] ReadFanPercents(IReadOnlyList<(string Path, string Name)> hwmon)
+    private static float[] ReadFanRpms(IReadOnlyList<(string Path, string Name)> hwmon)
     {
         if (hwmon.Count == 0)
             return Array.Empty<float>();
@@ -939,10 +938,8 @@ public sealed class LinuxSensorSource : ISensorSource
                     continue;
 
                 long index = FanNumber(file);
-                var raw = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"pwm{index}")) : null;
-                values.Add(raw is long pwm
-                    ? (float)Math.Round(Math.Clamp(pwm, 0, PwmChannel.Maximum) * 100.0 / PwmChannel.Maximum, 1)
-                    : float.NaN);
+                var rpm = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"fan{index}_input")) : null;
+                values.Add(rpm is long speed && speed >= 0 ? (float)speed : float.NaN);
             }
         }
 

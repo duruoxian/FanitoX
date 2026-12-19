@@ -6,24 +6,38 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Fanito.Core;
+using Fanito.Platform;
 using Fanito.Platform.Demo;
+using Fanito.UI.Charts;
+using Fanito.UI.Settings;
 
 namespace Fanito.UI.Panel;
 
 /// <summary>
-/// --render-dir：用 Avalonia.Headless + Skia 把面板离屏画成 PNG，全程不弹真实窗口。
+/// --render-dir：用 Avalonia.Headless + Skia 把面板与设置页离屏画成 PNG，全程不弹真实窗口。
 /// 只在 headless 平台里挂一个虚拟窗口，为的是拿到跟运行时一样的资源与主题环境。
 ///
-/// 三次出图都是 Platform/Demo 的确定性假数据（同一 tick 逐字段相同），跑完即退出：
-///   panel-linux.png              浅色，一栏 396 DIP
-///   panel-linux-dark.png         深色，一栏
-///   panel-linux-two-columns.png  浅色，两栏 620 DIP
+/// 出图清单与 Windows 版同一套命名规则（Linux 名字在 Windows 名字里插 -linux；深色用 -dark 后缀）：
+///   panel-linux.png / panel-linux-dark.png        浅 / 深，一栏 396 DIP
+///   panel-linux-two-columns.png                   浅，两栏 620 DIP（Layouts[3]）
+///   panel-linux-layout1.png / -layout2.png        浅，第 1 / 2 档更矮的一栏布局
+///   panel-linux-scroll.png / -scroll-dark.png     浅 / 深，按 420 DIP 定高，ScrollViewer 出滚动条
+///   panel-linux-scroll-narrow.png                 浅，一栏 396 宽同样按 420 DIP 压高
+///   settings-linux.png / settings-linux-dark.png  浅 / 深，设置页（Linux 是单页）
 ///
+/// 全部是 Platform/Demo 的确定性假数据（同一 tick 逐字段相同），跑完即退出。
 /// 图按 1:1 像素出图：396 DIP 得到 396 px 宽，620 DIP 得到 620 px。
 /// </summary>
 internal static class HeadlessRender
 {
     private const int DemoTick = 60;
+
+    /// <summary>矮屏核对图的高度，与 Windows 版 RenderOverflowToPng 用的 420 DIP 对齐。</summary>
+    private const double ScrollHeight = 420;
+
+    /// <summary>设置页的出图宽度，取 SettingsWindow 的默认宽度。</summary>
+    private const double SettingsWidth = 560;
+
     private static readonly TimeSpan DemoWindow = TimeSpan.FromMinutes(30);
 
     public static int Run(string directory)
@@ -61,6 +75,9 @@ internal static class HeadlessRender
             ("panel-linux.png", ThemeVariant.Light, 0),
             ("panel-linux-dark.png", ThemeVariant.Dark, 0),
             ("panel-linux-two-columns.png", ThemeVariant.Light, 3),
+            // 更矮的一栏布局：Windows 的 panel-layout1/2 在 Linux 上叫 panel-linux-layout1/2。
+            ("panel-linux-layout1.png", ThemeVariant.Light, 1),
+            ("panel-linux-layout2.png", ThemeVariant.Light, 2),
         };
 
         foreach (var shot in shots)
@@ -74,8 +91,38 @@ internal static class HeadlessRender
                 Mode = FanMode.Auto,
             };
             var (width, height) = Render(application, panel, snapshot, history, shot.Theme, shot.Layout, path);
-            long bytes = new FileInfo(path).Length;
-            Console.WriteLine($"render: {shot.File}  {width:0}×{height:0} px  {bytes} bytes");
+            Report(shot.File, width, height, path);
+        }
+
+        // 矮屏滚动：最紧凑的两栏档定高 420 DIP，内容装不下，ScrollViewer 出滚动条。
+        foreach (var (file, theme, layout) in new[]
+                 {
+                     ("panel-linux-scroll.png", ThemeVariant.Light, 3),
+                     ("panel-linux-scroll-dark.png", ThemeVariant.Dark, 3),
+                     // 一栏 396 宽也按 420 DIP 压一次：两种宽度下页脚都在视口里。
+                     ("panel-linux-scroll-narrow.png", ThemeVariant.Light, 0),
+                 })
+        {
+            string path = Path.Combine(dir, file);
+            var panel = new PanelView
+            {
+                IsDemo = false,
+                Fahrenheit = false,
+                Mode = FanMode.Auto,
+            };
+            var (width, height) = Render(application, panel, snapshot, history, theme, layout, path, ScrollHeight);
+            Report(file, width, height, path);
+        }
+
+        // 设置页：Linux 是单页，浅深各一张，命名沿用 panel-linux 的平台后缀规则。
+        var settingsContext = CreateSettingsContext();
+        foreach (var (file, theme) in new[]
+                 {
+                     ("settings-linux.png", ThemeVariant.Light),
+                     ("settings-linux-dark.png", ThemeVariant.Dark),
+                 })
+        {
+            RenderSettings(application, settingsContext, theme, Path.Combine(dir, file));
         }
 
         // 顺带把四档布局在几个典型工作区高度下的选择打出来，方便和 Windows 版的行为对照。
@@ -93,6 +140,18 @@ internal static class HeadlessRender
         probeWindow.Show();
         probe.Update(snapshot, history);
         Dispatcher.UIThread.RunJobs();
+
+        // 语义自检：风扇纵轴按 rpm 取、悬停单位是 rpm；温度刻度按整步长（30–100 → 20/40/60/80/100）。
+        probe.SetHoverIndex(history.Count - 1);
+        Console.WriteLine($"fan axis: max {probe.FanAxisMax:0} rpm; hover \"{probe.HoverText}\"");
+        var ticks = HistoryChart.ComputeAxis(30, 100, 146);
+        var labels = new List<string>();
+        for (int k = 0; k <= ticks.Divisions; k++)
+            labels.Add((ticks.Min + ticks.Step * k).ToString("0"));
+        Console.WriteLine($"temp ticks: {string.Join("/", labels)} (step {ticks.Step:0}, {ticks.Min:0}–{ticks.Max:0})");
+        probe.ApplyLayout(0);
+        Dispatcher.UIThread.RunJobs();
+        probe.ProbeMetrics();
 
         for (int i = 0; i < PanelView.Layouts.Length; i++)
         {
@@ -113,6 +172,9 @@ internal static class HeadlessRender
         return 0;
     }
 
+    private static void Report(string file, double width, double height, string path)
+        => Console.WriteLine($"render: {file}  {width:0}×{height:0} px  {new FileInfo(path).Length} bytes");
+
     private static (double Width, double Height) Render(
         Application application,
         PanelView panel,
@@ -120,7 +182,8 @@ internal static class HeadlessRender
         IReadOnlyList<HistoryPoint> history,
         ThemeVariant theme,
         int layout,
-        string path)
+        string path,
+        double? fixedHeight = null)
     {
         application.RequestedThemeVariant = theme;
 
@@ -134,7 +197,7 @@ internal static class HeadlessRender
             SystemDecorations = SystemDecorations.None,
             Background = Brushes.Transparent,
             Width = width,
-            Height = 800,
+            Height = fixedHeight ?? 800,
             Content = panel,
         };
         window.Show();
@@ -146,12 +209,29 @@ internal static class HeadlessRender
         panel.ApplyLayout(layout);
         Dispatcher.UIThread.RunJobs();
 
-        double height = panel.NaturalHeight(width);
+        // 矮屏走固定高度（内容超高、出滚动条）；其余按内容自然高度出图。
+        double height = fixedHeight ?? panel.NaturalHeight(width);
         panel.Height = height;
         window.Height = height;
         Dispatcher.UIThread.RunJobs();
         panel.Measure(new Size(width, height));
         panel.Arrange(new Rect(0, 0, width, height));
+
+        if (fixedHeight is not null)
+        {
+            // ScrollViewer 只有跑完一次完整布局才知道视口高度，滚动条要在这之后再刷一次才出现
+            // （与 Windows 版 RenderOverflowToPng 的收尾顺序一致）。
+            panel.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            // 页脚必须留在 ScrollViewer 外面：底边要在视口之内，「设置/退出」才始终点得到。
+            var footer = panel.FindControl<Control>("Footer");
+            if (footer is not null)
+            {
+                var bottom = footer.TranslatePoint(new Point(0, footer.Bounds.Height), panel);
+                Console.WriteLine($"footer: bottom {bottom?.Y ?? -1:0} / viewport {height:0} (visible={(bottom?.Y ?? double.MaxValue) <= height + 0.5})");
+            }
+        }
 
         // 1:1 像素出图。RenderTargetBitmap 对 DPI 的缩放倍率与位图尺寸会叠乘，
         // 用 96 DPI + DIP 尺寸的位图最稳：396 DIP 就是 396 px，不依赖平台缩放。
@@ -165,5 +245,77 @@ internal static class HeadlessRender
 
         window.Close();
         return (width, height);
+    }
+
+    /// <summary>
+    /// 设置页截图。Linux 的设置页是单页（没有 Windows 那四个标签页），所以按 560 DIP 宽量出自然高度，
+    /// 一次把整页画下来；数据用演示实现，不读写磁盘。
+    /// </summary>
+    private static void RenderSettings(
+        Application application,
+        SettingsContext context,
+        ThemeVariant theme,
+        string path)
+    {
+        application.RequestedThemeVariant = theme;
+
+        var view = new SettingsView();
+        view.Attach(context);
+        // Attach 内部会按设置里的 Theme 再切一次主题；截图要的是调用方指定的这一套。
+        application.RequestedThemeVariant = theme;
+
+        var window = new Window
+        {
+            SystemDecorations = SystemDecorations.None,
+            Background = Brushes.Transparent,
+            Width = SettingsWidth,
+            Height = 900,
+            Content = view,
+        };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        double width = SettingsWidth;
+        view.Width = width;
+        // 相邻宽度量两次，第二次才不会被 Avalonia 当成同约束的缓存（与 PanelView.MeasureHeight 同一个原因）。
+        view.Measure(new Size(width + 0.5, double.PositiveInfinity));
+        view.Measure(new Size(width, double.PositiveInfinity));
+        double height = Math.Ceiling(view.DesiredSize.Height);
+
+        view.Height = height;
+        window.Height = height;
+        Dispatcher.UIThread.RunJobs();
+        view.Measure(new Size(width, height));
+        view.Arrange(new Rect(0, 0, width, height));
+        view.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        var pixelSize = new PixelSize((int)Math.Ceiling(width), (int)Math.Ceiling(height));
+        using (var bitmap = new RenderTargetBitmap(pixelSize, new Vector(96, 96)))
+        {
+            bitmap.Render(view);
+            bitmap.Save(path);
+        }
+
+        window.Close();
+        Report(Path.GetFileName(path), width, height, path);
+    }
+
+    /// <summary>设置页只读不写：演示实现都不碰磁盘，AppPaths 仅用于界面里的路径提示。</summary>
+    private static SettingsContext CreateSettingsContext()
+    {
+        var paths = AppPaths.ForCurrentUser();
+        var demo = PlatformServices.CreateDemo(paths);
+        return new SettingsContext
+        {
+            Settings = demo.Settings,
+            AutoStart = demo.AutoStart,
+            Fans = demo.Fans,
+            SingleInstance = demo.SingleInstance,
+            Sensors = demo.Sensors,
+            History = demo.History,
+            Paths = paths,
+            IsDemo = true,
+        };
     }
 }

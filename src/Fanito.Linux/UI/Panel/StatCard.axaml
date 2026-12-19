@@ -10,7 +10,8 @@
           CornerRadius="10"
           Padding="10,9"
           MinHeight="88">
-    <Grid RowDefinitions="Auto,Auto,Auto,*">
+    <!-- 行高固定成 DIP，WPF 与 Avalonia 的字体行距差不会把卡片撑高或压矮。 -->
+    <Grid RowDefinitions="16,21,16,*">
       <TextBlock x:Name="TitleText" FontSize="12" Foreground="{DynamicResource TextSecondary}" />
       <TextBlock x:Name="HeadlineText"
                  Grid.Row="1"

@@ -3,7 +3,8 @@
              x:Class="Fanito.UI.Panel.ProcRowView">
 
   <!-- 一行进程：名字、按百分比填充的条、右对齐的百分比。 -->
-  <Grid Margin="0,3" ColumnDefinitions="130,*,52">
+  <!-- 行高固定 18 DIP（加 3+3 边距后 24），与 Windows 进程行等高。 -->
+  <Grid Height="18" Margin="0,3" ColumnDefinitions="130,*,52">
     <TextBlock x:Name="NameText"
                VerticalAlignment="Center"
                FontSize="13"

@@ -236,6 +236,30 @@ public partial class PanelWindow : Window
     private static string Describe(PanelLayout layout)
         => $"{(layout.TwoColumns ? "two columns" : "one column")}, charts {layout.TempChart}/{layout.FanChart} DIP, {layout.TopApps} app rows";
 
+    /// <summary>Test hook: logs each section's y/height so the Linux panel can be compared section by section.</summary>
+    public void ProbeMetrics()
+    {
+        foreach (var (name, element) in new (string, FrameworkElement)[]
+                 {
+                     ("temp", TempChartCard),
+                     ("fanchart", FanChartSection),
+                     ("fans", FansSection),
+                     ("cards", Cards),
+                     ("topapps", TopAppsSection),
+                     ("footer", Footer),
+                 })
+        {
+            Point? point = element.TranslatePoint(new Point(0, 0), LayoutRoot);
+            App.Log($"  metric {name}: y={point?.Y ?? -1:0.0} h={element.ActualHeight:0.0}");
+        }
+
+        for (int i = 0; i < _cards.Length; i++)
+        {
+            Point? point = _cards[i].TranslatePoint(new Point(0, 0), LayoutRoot);
+            App.Log($"  metric card {i}: x={point?.X ?? -1:0.0} y={point?.Y ?? -1:0.0} w={_cards[i].ActualWidth:0.0} h={_cards[i].ActualHeight:0.0}");
+        }
+    }
+
     /// <summary>Test hook: logs which layout a few typical screen heights get, with the demo note showing.</summary>
     public void ProbeLayouts()
     {
@@ -462,6 +486,9 @@ public partial class PanelWindow : Window
         LayoutRoot.Measure(new Size(Width, double.PositiveInfinity));
         LayoutRoot.Arrange(new Rect(0, 0, Width, Math.Ceiling(LayoutRoot.DesiredSize.Height)));
         UiCapture.Save(LayoutRoot, path, cornerRadius: 12);
+        App.Log($"render {System.IO.Path.GetFileName(path)}: {LayoutRoot.ActualWidth:0.###}×{LayoutRoot.ActualHeight:0.###} DIP");
+        if (layout == 0)
+            ProbeMetrics();
     }
 
     /// <summary>Renders the panel squeezed to <paramref name="height"/> with its scrollbar, to check the fallback for very short screens.</summary>
@@ -640,8 +667,10 @@ public partial class PanelWindow : Window
         var card = new Border { Style = (Style)FindResource("Card"), Padding = new Thickness(10, 9, 10, 9) };
         var grid = new Grid();
         card.Child = grid;
-        for (int i = 0; i < 5; i++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // Same fixed row heights as the Linux FanCardView: 16 + 21 + 16 + 17 keeps both platforms at 90 DIP.
+        foreach (double height in new[] { 16.0, 21.0, 16.0, 17.0 })
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // The rows outlive a theme switch, so their colours are resource references rather than fixed brushes.
         var name = new TextBlock { Text = fan.Name, FontSize = 12 };
@@ -716,18 +745,18 @@ public partial class PanelWindow : Window
         CardNet.SetSeries(x => x.NetDownBps is double down ? (float)down : null, _window);
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
-        CardDisk.Sub = snapshot.DiskTotalGb > 0 ? "已用 " + Format.Gb(diskUsed) + " GiB" : "—";
-        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"{Format.Pct(s.DiskUsedPercent)} · {Format.Gb(snapshot.DiskTotalGb)} GiB" : "";
+        // 主值只留数字+单位；「已用」放在次行，Linux 面板按同一条主次结构渲染。
+        CardDisk.Sub = snapshot.DiskTotalGb > 0 ? Format.Gb(diskUsed) + " GiB" : "—";
+        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"已用 {Format.Pct(s.DiskUsedPercent)} · {Format.Gb(snapshot.DiskTotalGb)} GiB" : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 
-        CardPower.Sub = !s.OnAc && s.BatteryPowerW is float draw
-            ? "放电 " + draw.ToString("0", CultureInfo.InvariantCulture) + " W"
-            : s.BatteryCharging && s.BatteryPowerW is float charge
-                ? "充电 " + charge.ToString("0", CultureInfo.InvariantCulture) + " W"
-                : s.OnAc && s.TotalPowerW is float total ? total.ToString("0", CultureInfo.InvariantCulture) + " W" : "—";
-        CardPower.Value = s.BatteryLevel is not int level ? ""
-            : s.OnAc ? (s.BatteryCharging ? $"充电中 {level}%" : $"电池 {level}%")
-            : $"电池供电 {level}%";
+        // 主值：整机功耗（交流供电时用 TotalPowerW，电池供电时用放电功率），只留数字+单位。
+        // 次行：充电/放电状态与电池百分比，和 Linux 面板一致。
+        float? power = s.OnAc ? s.TotalPowerW ?? s.BatteryPowerW : s.BatteryPowerW;
+        CardPower.Sub = power is float watts ? watts.ToString("0", CultureInfo.InvariantCulture) + " W" : "—";
+        CardPower.Value = s.BatteryLevel is not int level ? (s.BatteryCharging ? "充电" : "")
+            : s.OnAc ? (s.BatteryCharging ? $"充电 {level}%" : $"电池 {level}%")
+            : $"放电 · 电池供电 {level}%";
         // Older samples and the demo prefill may lack TotalPowerW; the CPU + GPU sum is the same value.
         CardPower.SetSeries(x => x.OnAc ? x.TotalPowerW ?? SumPower(x) : x.BatteryPowerW, _window);
     }
@@ -764,7 +793,7 @@ public partial class PanelWindow : Window
 
     private static FrameworkElement BuildProcRow(ProcInfo process, double nameWidth)
     {
-        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+        var grid = new Grid { Height = 18, Margin = new Thickness(0, 3, 0, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(nameWidth) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });

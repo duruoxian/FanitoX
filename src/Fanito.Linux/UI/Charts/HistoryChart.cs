@@ -185,24 +185,19 @@ public sealed class HistoryChart : Control
         int n = Count;
         double plotW = Math.Max(1, w - RightGutter), plotH = Math.Max(1, h - TopPad);
 
-        // 单值曲线（例如温度恒定后把上下限收成同一个值）会让 (max-min) 变 0，
-        // 映射结果是 NaN/Infinity，Math.Clamp 拦不住 NaN。先把量程撑开成至少 1。
-        double min = MinY, max = MaxY;
-        if (!double.IsFinite(min))
-            min = 0;
-        if (!double.IsFinite(max))
-            max = min + 1;
-        if (max <= min)
-            max = min + 1;
+        // 刻度按整步长取（Windows 版同一套 NiceStep）：30–100 得到 20/40/60/80/100，
+        // 而不是把量程四等分成 30/47.5/65/82.5/100 这种难读的数字。
+        var axis = ComputeAxis(MinY, MaxY, h);
+        double min = axis.Min, max = axis.Max, gridStep = axis.Step;
+        int divisions = axis.Divisions;
 
         // 短图（风扇条）只放得下上下两条线：中间再塞刻度会和曲线糊在一起。
         bool shortChart = h < 90;
-        int divisions = shortChart ? 1 : 4;
 
         var gridPen = new Pen(GridBrush ?? Brushes.LightGray, 1);
         for (int k = 0; k <= divisions; k++)
         {
-            double value = min + (max - min) * k / divisions;
+            double value = divisions > 1 ? min + gridStep * k : min + (max - min) * k / divisions;
             double y = Math.Round(plotH * (1 - (double)k / divisions)) + 0.5;
             context.DrawLine(gridPen, new Point(0, y), new Point(plotW, y));
 
@@ -367,4 +362,59 @@ public sealed class HistoryChart : Control
     }
 
     private string Format(double value) => value.ToString(YFormat, CultureInfo.CurrentCulture);
+
+    /// <summary>把原始步长向上取整到 1 / 2 / 2.5 / 4 / 5 / 10 × 10^n，刻度读数才整齐。</summary>
+    private static double NiceStep(double raw)
+    {
+        if (!(raw > 0))
+            return 1;
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        double normalized = raw / magnitude;
+        double nice = normalized <= 1 ? 1
+            : normalized <= 2 ? 2
+            : normalized <= 2.5 ? 2.5
+            : normalized <= 4 ? 4
+            : normalized <= 5 ? 5
+            : 10;
+        return nice * magnitude;
+    }
+
+    /// <summary>
+    /// 把 [min, max] 扩成整步长区间。温度 30–100 得到 20/40/60/80/100；短图不分段（只有上下两条线）。
+    /// 与 Windows 版 HistoryChart 的算法一致，两平台同一量程下的刻度相同。
+    /// </summary>
+    internal static (double Min, double Max, double Step, int Divisions) ComputeAxis(double minY, double maxY, double height)
+    {
+        // 单值曲线（例如温度恒定后把上下限收成同一个值）会让 (max-min) 变 0，
+        // 映射结果是 NaN/Infinity，Math.Clamp 拦不住 NaN。先把量程撑开成至少 1。
+        double min = minY, max = maxY;
+        if (!double.IsFinite(min))
+            min = 0;
+        if (!double.IsFinite(max))
+            max = min + 1;
+        if (max <= min)
+            max = min + 1;
+
+        bool shortChart = height < 90;
+        int divisions = shortChart ? 1 : 4;
+        if (divisions == 1)
+            return (min, max, 0, divisions);
+
+        double dataMax = max;
+        double step = NiceStep((max - min) / divisions);
+        min = Math.Floor(min / step) * step;
+        max = min + divisions * step;
+
+        // 向下取整后的下限可能把上限挤出区间；整段往下挪一步，段数不变且盖住整个量程。
+        for (int guard = 0; max < dataMax - step * 0.001 && guard < 4; guard++)
+        {
+            min -= step;
+            max += step;
+        }
+
+        if (max <= min)
+            max = min + step;
+
+        return (min, max, step, divisions);
+    }
 }

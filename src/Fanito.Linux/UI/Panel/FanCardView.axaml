@@ -9,7 +9,8 @@
           BorderThickness="1"
           CornerRadius="10"
           Padding="10,9">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+    <!-- 与 Windows 版 FanRow 用同一组行高（名字 16、读数 21、说明 16、转速条 17），高度才是 90 DIP。 -->
+    <Grid RowDefinitions="16,21,16,17,Auto">
       <TextBlock x:Name="NameText" FontSize="12" Foreground="{DynamicResource TextSecondary}" />
       <TextBlock x:Name="ValueText"
                  Grid.Row="1"

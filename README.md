@@ -32,19 +32,37 @@ Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**�
 
 ## 截图
 
-Windows 版（用内置演示数据渲染，`Fanito.exe --demo --render-dir=<目录>`；README 里的两栏图就是渲染输出里的 `panel-layout3.png`，改名成 `panel-two-columns.png` 后引用）：
+两个平台用同一套面板设计，图都是内置演示数据的离屏渲染结果；数值是演示数据、不是真机传感器读数。
+
+Windows 版：`Fanito.exe --demo --render-dir=<目录>`。渲染输出直接包含 `panel-two-columns.png`，它就是两栏档（`Layouts[3]`，即 `panel-layout3.png` 那一档）的渲染结果，文件名与下表引用一致，不需要再手工改名。
 
 | Windows 面板 | Windows 深色 | Windows 两栏 |
 | --- | --- | --- |
 | <img src="docs/panel.png" alt="Windows 面板" width="340"> | <img src="docs/panel-dark.png" alt="Windows 深色面板" width="340"> | <img src="docs/panel-two-columns.png" alt="Windows 两栏面板" width="470"> |
 
-Linux 版（三张图同环境）：
+| Windows 布局 1（更矮） | Windows 布局 2（最紧凑） | Windows 矮屏滚动 |
+| --- | --- | --- |
+| <img src="docs/panel-layout1.png" alt="Windows 布局 1" width="340"> | <img src="docs/panel-layout2.png" alt="Windows 布局 2" width="340"> | <img src="docs/panel-scroll.png" alt="Windows 矮屏滚动" width="470"> |
+
+| Windows 矮屏滚动（深色） | Windows 设置（浅色） | Windows 设置（深色） |
+| --- | --- | --- |
+| <img src="docs/panel-scroll-dark.png" alt="Windows 深色矮屏滚动" width="340"> | <img src="docs/settings-general.png" alt="Windows 设置浅色" width="340"> | <img src="docs/settings-fans-dark.png" alt="Windows 设置深色" width="340"> |
+
+Linux 版：`fanito --demo --render-dir=<目录>`（Avalonia Headless + Skia，不开窗口）。文件名与 Windows 同一套规则，在 Windows 的名字里插 `-linux`（深色仍是 `-dark` 后缀）：
 
 | Linux 面板 | Linux 深色 | Linux 两栏 |
 | --- | --- | --- |
 | <img src="docs/panel-linux.png" alt="Linux 面板" width="340"> | <img src="docs/panel-linux-dark.png" alt="Linux 深色面板" width="340"> | <img src="docs/panel-linux-two-columns.png" alt="Linux 两栏面板" width="470"> |
 
-*Linux 版用与 Windows 同一套面板设计（Avalonia 11）。三张图是 `fanito --demo --render-dir=<目录>` 的离屏渲染结果，渲染环境为 WSL2 的 Ubuntu 24.04（内核 6.18），所以数值是演示数据、不是真机传感器读数。0.2.2 的主窗口已经换成真实的 `PanelWindow`，但真实桌面会话下的界面仍没在笔记本上核对过（见「状态」）。*
+| Linux 布局 1（更矮） | Linux 布局 2（最紧凑） | Linux 矮屏滚动 |
+| --- | --- | --- |
+| <img src="docs/panel-linux-layout1.png" alt="Linux 布局 1" width="340"> | <img src="docs/panel-linux-layout2.png" alt="Linux 布局 2" width="340"> | <img src="docs/panel-linux-scroll.png" alt="Linux 矮屏滚动" width="470"> |
+
+| Linux 矮屏滚动（深色） | Linux 设置（浅色） | Linux 设置（深色） |
+| --- | --- | --- |
+| <img src="docs/panel-linux-scroll-dark.png" alt="Linux 深色矮屏滚动" width="340"> | <img src="docs/settings-linux.png" alt="Linux 设置浅色" width="340"> | <img src="docs/settings-linux-dark.png" alt="Linux 设置深色" width="340"> |
+
+*0.2.2 起 Linux 主窗口是真实的 `PanelWindow`（内容为 `PanelView`），不是骨架占位；上面这些图是同一份 UI 代码的离屏渲染结果，Avalonia 的 headless 渲染在 Windows 上也能跑，真实桌面会话（X11 / Wayland）下的界面仍没在笔记本上核对过（见「状态」）。*
 
 ## 功能
 
@@ -140,7 +158,7 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 
 **Linux 0.2.2 的已知缺口**
 
-- GUI：主窗口已是真实 `PanelWindow`，但 README 里的三张 Linux 图仍来自 headless 离屏渲染；X11 / Wayland 真实桌面会话没跑过。
+- GUI：主窗口已是真实 `PanelWindow`，但 README 里的 Linux 图仍来自 headless 离屏渲染；X11 / Wayland 真实桌面会话没跑过。
 - 采集：`TopProcesses` 仍是空的，真实 Linux 采集不产出 Top 进程，只有演示数据会填。
 - 风扇：四档是固定占空比；曲线编辑、15 / 30 / 60 分钟交还、风扇目标标记都未实现；提醒没有声音（Windows 有）。
 - `JsonSettingsStore` / `JsonHistoryStore` / `DesktopAutoStart` / `UnixSocketSingleInstance` 现在只是委托给真实实现的兼容外壳，新代码应直接用后者。

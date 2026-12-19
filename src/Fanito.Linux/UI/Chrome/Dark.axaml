@@ -2,37 +2,47 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <!--
-    深色主题：深灰底，不纯黑。层级靠 #202027 -> #2A2A33 -> #1B1B21 三档灰拉开，
-    边框只比卡片亮一点；强调色沿用同一个蓝的深色变体，不额外加第二强调色。
+    深色主题：深灰底，不纯黑。层级靠 #202027 -> #2A2A33 两档灰拉开，边框比卡片亮一档，
+    强调色沿用同一个蓝的深色变体，不额外加第二强调色。
+
+    色值以 Windows 的 Theme/Dark.xaml 为唯一基准，本文件逐键照抄，不在这里调色：
+      Background       = PanelBg          InsetBackground  = SegBg      （输入框/内嵌条/页脚按钮）
+      CardBackground   = CardBg           CardBorder       = CardBorder
+      SurfaceHover     = HoverBg          Divider          = GridLine   （图表网格线与分隔线同值）
+      TextMuted        = TextSecondary    （Windows 只有两级文本色，说明文字也用 TextSecondary）
+      ScrollThumb      = TextSecondary    （Windows 滚动条滑块借的就是这个色，靠 Opacity 压暗）
+      SeriesTemp       = SeriesCpu        Danger           = WarnBrush
+      ModeBarBackground= SegBg
+    没有 Windows 对应键的只剩 AccentSoft / Warning / ModeBarActive，保留原值。
   -->
   <SolidColorBrush x:Key="Background" Color="#202027" />
-  <SolidColorBrush x:Key="InsetBackground" Color="#1B1B21" />
+  <SolidColorBrush x:Key="InsetBackground" Color="#33333D" />
   <SolidColorBrush x:Key="CardBackground" Color="#2A2A33" />
-  <SolidColorBrush x:Key="CardBorder" Color="#35353F" />
-  <SolidColorBrush x:Key="SurfaceHover" Color="#33333D" />
+  <SolidColorBrush x:Key="CardBorder" Color="#3A3A44" />
+  <SolidColorBrush x:Key="SurfaceHover" Color="#3E3E49" />
   <SolidColorBrush x:Key="TextPrimary" Color="#F2F2F5" />
-  <SolidColorBrush x:Key="TextSecondary" Color="#A6A6B4" />
-  <SolidColorBrush x:Key="TextMuted" Color="#8A8A96" />
+  <SolidColorBrush x:Key="TextSecondary" Color="#A0A0AE" />
+  <SolidColorBrush x:Key="TextMuted" Color="#A0A0AE" />
   <SolidColorBrush x:Key="Accent" Color="#60A5FA" />
   <SolidColorBrush x:Key="AccentSoft" Color="#24344B" />
-  <SolidColorBrush x:Key="Divider" Color="#34343E" />
+  <SolidColorBrush x:Key="Divider" Color="#3A3A44" />
   <SolidColorBrush x:Key="SeriesTemp" Color="#FF6369" />
   <SolidColorBrush x:Key="SeriesFan" Color="#8B8BF0" />
   <SolidColorBrush x:Key="Warning" Color="#F0B429" />
   <SolidColorBrush x:Key="Danger" Color="#FF6369" />
-  <SolidColorBrush x:Key="ScrollThumb" Color="#A8A8B6" />
-  <SolidColorBrush x:Key="ModeBarBackground" Color="#26262E" />
+  <SolidColorBrush x:Key="ScrollThumb" Color="#A0A0AE" />
+  <SolidColorBrush x:Key="ModeBarBackground" Color="#33333D" />
   <SolidColorBrush x:Key="ModeBarActive" Color="#3A3A46" />
 
-  <!-- 过渡别名：与浅色一一对应，界面迁到新键后整块删掉。 -->
+  <!-- 过渡别名：与浅色一一对应，值逐键等于 Windows 的 Theme/Dark.xaml。界面迁到新键后整块删掉。 -->
   <SolidColorBrush x:Key="PanelBg" Color="#202027" />
-  <SolidColorBrush x:Key="PanelBorder" Color="#35353F" />
+  <SolidColorBrush x:Key="PanelBorder" Color="#3A3A44" />
   <SolidColorBrush x:Key="CardBg" Color="#2A2A33" />
-  <SolidColorBrush x:Key="SegBg" Color="#26262E" />
-  <SolidColorBrush x:Key="HoverBg" Color="#33333D" />
+  <SolidColorBrush x:Key="SegBg" Color="#33333D" />
+  <SolidColorBrush x:Key="HoverBg" Color="#3E3E49" />
   <SolidColorBrush x:Key="AccentText" Color="#0B1220" />
-  <SolidColorBrush x:Key="GridLine" Color="#34343E" />
-  <SolidColorBrush x:Key="TrackBg" Color="#1B1B21" />
+  <SolidColorBrush x:Key="GridLine" Color="#3A3A44" />
+  <SolidColorBrush x:Key="TrackBg" Color="#3E3E49" />
   <SolidColorBrush x:Key="WarnBrush" Color="#FF6369" />
   <SolidColorBrush x:Key="SeriesCpu" Color="#FF6369" />
   <SolidColorBrush x:Key="SeriesGpu" Color="#FF9E4A" />

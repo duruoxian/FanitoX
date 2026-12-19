@@ -9,10 +9,12 @@
             Padding="10,9"
             MinHeight="88">
         <Grid>
+            <!-- Fixed DIP row heights: WPF and Avalonia use different font metrics, and the Linux card must
+                 measure the same height as this one. -->
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="16" />
+                <RowDefinition Height="21" />
+                <RowDefinition Height="16" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock x:Name="TitleText" Foreground="{DynamicResource TextSecondary}" FontSize="12" />

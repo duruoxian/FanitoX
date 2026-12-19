@@ -65,7 +65,11 @@ public static class DemoSnapshotFactory
         var sensors = new DemoSensorSource(start, spacing);
         var points = new List<HistoryPoint>(count);
         for (var i = 0; i < count; i++)
-            points.Add(new HistoryPoint(sensors.SampleAt(i)));
+        {
+            // 走一遍 Compose：和实时快照一样把 FanValues 换成转速，风扇图和悬停才是 rpm。
+            var sample = Compose(sensors.SampleAt(i), FanMode.Auto).Sample;
+            points.Add(new HistoryPoint(sample));
+        }
 
         return points;
     }
@@ -81,6 +85,10 @@ public static class DemoSnapshotFactory
 
         var states = fans.GetFansAsync().GetAwaiter().GetResult();
         var diskUsed = sample.DiskUsedPercent ?? 0f;
+
+        // 与 Windows 版 MonitorService 同一约定：历史里的 FanValues 存转速，没有转速才退回百分比。
+        // 演示快照也按这个口径填，面板的风扇图才和真实采集同一条 rpm 纵轴。
+        sample.FanValues = states.Select(fan => fan.Rpm ?? fan.Percent ?? float.NaN).ToArray();
 
         return new Snapshot
         {

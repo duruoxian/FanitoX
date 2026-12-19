@@ -40,12 +40,14 @@ public partial class PanelView : UserControl
     /// </summary>
     public static readonly PanelLayout[] Layouts =
     {
-        new(false, 146, 44, 4),
+        // 进程行数与 Windows 版 PanelWindow.Layouts 一致：内容高度按同一份行距/卡片高/边距对齐。
+        new(false, 146, 44, 3),
         new(false, 118, 40, 3),
-        new(false, 100, 34, 3),
-        new(true, 146, 44, 4),
+        new(false, 100, 34, 2),
+        new(true, 146, 44, 3),
     };
 
+    private int _cardColumns = 3;
     private readonly List<FanCardView> _rows = new();
     private readonly List<StatCard> _cards = new();
     private readonly List<(Control Section, double Gap)> _mainOrder = new();
@@ -159,7 +161,8 @@ public partial class PanelView : UserControl
     /// </summary>
     public double NaturalHeight(double width)
     {
-        return MeasureHeight(ContentRoot, width);
+        // 量整块面板（内容 + 固定页脚），与 Windows 版量 LayoutRoot 的口径一致。
+        return MeasureHeight(PanelRoot, width);
     }
 
     /// <summary>第一个装得下 <paramref name="height"/> 的档位；都装不下就用最紧凑的一档。</summary>
@@ -218,7 +221,7 @@ public partial class PanelView : UserControl
         ColumnsGrid.ColumnDefinitions[1].Width = new GridLength(twoColumns ? ColumnGapWidth : 0);
         ColumnsGrid.ColumnDefinitions[2].Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         SideStack.IsVisible = twoColumns;
-        Cards.Columns = twoColumns ? 2 : 3;
+        _cardColumns = twoColumns ? 2 : 3;
 
         LayoutCardMargins();
         ApplyGaps();
@@ -257,14 +260,40 @@ public partial class PanelView : UserControl
         }
     }
 
-    /// <summary>只给可见的统计卡留间距，隐藏的块和两栏布局都能对齐。</summary>
+    /// <summary>
+    /// 把可见的统计卡放进严格等宽的列。8 DIP 间隔是独立的固定列，不挂在卡片右边距上：
+    /// 用右边距时最后一列的卡片会比前面几列宽 8 DIP（396 下量到 112/112/120）。
+    /// </summary>
     private void LayoutCardMargins()
     {
         var visible = _cards.Where(card => card.IsVisible).ToList();
-        int columns = Math.Max(1, Cards.Columns);
+        int columns = Math.Max(1, _cardColumns);
         int rows = (visible.Count + columns - 1) / columns;
+
+        // 形状没变就不重建：Update 每秒都会调用这里。
+        int expectedColumns = columns * 2 - 1;
+        int expectedRows = Math.Max(1, rows);
+        if (Cards.ColumnDefinitions.Count != expectedColumns || Cards.RowDefinitions.Count != expectedRows)
+        {
+            Cards.ColumnDefinitions.Clear();
+            Cards.RowDefinitions.Clear();
+            for (int row = 0; row < expectedRows; row++)
+                Cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int column = 0; column < columns; column++)
+            {
+                if (column > 0)
+                    Cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                Cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+        }
+
         for (int i = 0; i < visible.Count; i++)
-            visible[i].Margin = new Thickness(0, 0, i % columns == columns - 1 ? 0 : 8, i / columns == rows - 1 ? 0 : 8);
+        {
+            int row = i / columns, column = i % columns;
+            Grid.SetRow(visible[i], row);
+            Grid.SetColumn(visible[i], column * 2);
+            visible[i].Margin = new Thickness(0, row == 0 ? 0 : 8, 0, 0);
+        }
 
         // 所有块都被隐藏时网格本身要收起来，否则它的间距会留成一条空白带。
         Cards.IsVisible = visible.Count > 0;
@@ -342,9 +371,10 @@ public partial class PanelView : UserControl
         if (sample.BatteryTemp is float battery)
             parts.Add("电池 " + PanelFormat.Temp(battery, Fahrenheit));
 
-        var speeds = sample.FanValues.Where(v => !float.IsNaN(v)).Select(v => $"{v:0}").ToList();
+        // FanValues 是转速（rpm），单位跟着 Windows 版写成 rpm，而不是百分比。
+        var speeds = sample.FanValues.Where(v => !float.IsNaN(v)).Select(v => $"{v:0} rpm").ToList();
         if (speeds.Count > 0)
-            parts.Add("风扇 " + string.Join(" / ", speeds) + "%");
+            parts.Add("风扇 " + string.Join(" / ", speeds));
 
         return string.Join("   ", parts);
     }
@@ -451,10 +481,31 @@ public partial class PanelView : UserControl
         FanChartSection.IsVisible = rpmFans.Count > 0;
         if (rpmFans.Count > 0)
         {
-            // 历史里 FanValues 统一是每路风扇的百分比（LinuxSensorSource 把 hwmon 的 pwmN 折算成 0–100），
-            // 纵轴按 0–100% 画；RPM 只在风扇行的读数里出现。
+            // 历史里 FanValues 是每路风扇的转速（rpm），纵轴也按 rpm 画，与 Windows 版同一口径。
+            // 上限取窗口内最大转速的 1.1 倍：留出 10% 顶部余量，再把刻度向上取整到 500 rpm，
+            // 得到 2500/3000 这类读数（下限 1500，风扇还没转起来时不至于把曲线压扁）。
+            double peakRpm = 0;
+            foreach (var point in _window)
+            {
+                foreach (var x in rpmFans)
+                {
+                    if (x.Index < point.Values.FanValues.Length
+                        && float.IsFinite(point.Values.FanValues[x.Index])
+                        && point.Values.FanValues[x.Index] > peakRpm)
+                        peakRpm = point.Values.FanValues[x.Index];
+                }
+            }
+
+            // 历史窗口里可能还留着升级前的占空比旧点；当前读数也要算进上限，正在转的风扇不会被截顶。
+            foreach (var x in rpmFans)
+            {
+                if (x.Fan.Rpm is float rpm && rpm > peakRpm)
+                    peakRpm = rpm;
+            }
+
             FanChart.MinY = 0;
-            FanChart.MaxY = 100;
+            FanChart.MaxY = Math.Max(1500, Math.Ceiling(peakRpm * 1.1 / 500) * 500);
+            FanChart.YFormat = "0";
             FanChart.Series = rpmFans
                 .Select((x, k) => new ChartSeries(
                     x.Fan.Name,
@@ -531,8 +582,9 @@ public partial class PanelView : UserControl
         CardCpu.Caption = sample.CpuClockMhz is float clock ? $"{clock / 1000:0.0#} GHz" : "—";
         CardCpu.SetSeries(x => x.CpuLoad, _window);
 
-        CardMem.Headline = sample.MemUsedGb is double used ? $"{PanelFormat.Gb(used)} GB" : "—";
-        CardMem.Caption = $"{PanelFormat.Pct(sample.MemLoad)} · {PanelFormat.Gb(snapshot.MemTotalGb)} GB";
+        // LinuxSensorSource 用 2^30 折算，单位必须写 GiB，不能标 GB。
+        CardMem.Headline = sample.MemUsedGb is double used ? $"{PanelFormat.Gb(used)} GiB" : "—";
+        CardMem.Caption = $"{PanelFormat.Pct(sample.MemLoad)} · {PanelFormat.Gb(snapshot.MemTotalGb)} GiB";
         CardMem.SetSeries(x => x.MemLoad, _window);
 
         // 混合显卡的机器空闲时会把独显挂起，传感器列表里就整个消失了。
@@ -546,19 +598,23 @@ public partial class PanelView : UserControl
         CardNet.SetSeries(x => x.NetDownBps is double down ? (float)down : null, _window);
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
-        CardDisk.Headline = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Gb(diskUsed)} GB" : "—";
-        CardDisk.Caption = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Pct(sample.DiskUsedPercent)} · {PanelFormat.Gb(snapshot.DiskTotalGb)} GB" : "";
+        // 主值只留数字+单位；「已用」放回次行，和 Windows 版同一条主次结构。
+        CardDisk.Headline = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Gb(diskUsed)} GiB" : "—";
+        CardDisk.Caption = snapshot.DiskTotalGb > 0
+            ? $"已用 {PanelFormat.Pct(sample.DiskUsedPercent)} · {PanelFormat.Gb(snapshot.DiskTotalGb)} GiB"
+            : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 
-        CardPower.Headline = !sample.OnAc && sample.BatteryPowerW is float draw
-            ? $"放电 {draw:0} W"
-            : sample.BatteryCharging && sample.BatteryPowerW is float charge
-                ? $"充电 {charge:0} W"
-                : sample.OnAc && sample.TotalPowerW is float total ? $"{total:0} W" : "—";
+        // 主值：整机功耗（交流供电时用 TotalPowerW，电池供电时用放电功率），只留数字+单位。
+        // 次行：充电/放电状态与电池百分比；Linux 之前把「充电 7 W」当主值，和 Windows 的「83 W」对不上。
+        float? power = sample.OnAc ? sample.TotalPowerW ?? sample.BatteryPowerW : sample.BatteryPowerW;
+        CardPower.Headline = PanelFormat.Watts(power);
         CardPower.Caption = sample.BatteryLevel is not int level
-            ? ""
-            : sample.OnAc ? (sample.BatteryCharging ? $"充电中 {level}%" : $"电池 {level}%") : $"电池供电 {level}%";
-        CardPower.SetSeries(x => x.OnAc ? x.TotalPowerW : x.BatteryPowerW, _window);
+            ? (sample.BatteryCharging ? "充电" : "")
+            : sample.OnAc
+                ? (sample.BatteryCharging ? $"充电 {level}%" : $"电池 {level}%")
+                : $"放电 · 电池供电 {level}%";
+        CardPower.SetSeries(x => x.OnAc ? x.TotalPowerW ?? x.BatteryPowerW : x.BatteryPowerW, _window);
     }
 
     private void UpdateTopApps(Snapshot snapshot)
@@ -595,4 +651,38 @@ public partial class PanelView : UserControl
         if (index >= 0 && index < _window.Count)
             HoverInfo.Text = DescribeHover(_window[index]);
     }
+
+    /// <summary>
+    /// 测试用：打印各区块的 y/高，和 Windows 版 PanelWindow.ProbeMetrics 对齐时逐段核对。
+    /// </summary>
+    public void ProbeMetrics()
+    {
+        var sections = new (string Name, Control Control)[]
+        {
+            ("temp", TempChartCard),
+            ("fanchart", FanChartSection),
+            ("fans", FansSection),
+            ("cards", Cards),
+            ("topapps", TopAppsSection),
+            ("footer", Footer),
+        };
+
+        foreach (var (name, control) in sections)
+        {
+            var point = control.TranslatePoint(new Point(0, 0), PanelRoot);
+            Console.WriteLine($"  metric {name}: y={point?.Y ?? -1:0.0} h={control.Bounds.Height:0.0}");
+        }
+
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            var point = _cards[i].TranslatePoint(new Point(0, 0), PanelRoot);
+            Console.WriteLine($"  metric card {i}: x={point?.X ?? -1:0.0} y={point?.Y ?? -1:0.0} w={_cards[i].Bounds.Width:0.0} h={_cards[i].Bounds.Height:0.0}");
+        }
+    }
+
+    /// <summary>测试用：风扇转速图的纵轴上限，HeadlessRender 会核对它是否按 rpm 取。</summary>
+    public double FanAxisMax => FanChart.MaxY;
+
+    /// <summary>测试用：当前页脚里那行悬停读数。</summary>
+    public string HoverText => HoverInfo.Text ?? "";
 }

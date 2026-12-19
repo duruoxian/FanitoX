@@ -5,6 +5,7 @@
         Width="396" Height="220"
         MinWidth="320" MinHeight="160"
         Background="{DynamicResource Background}"
+        FontFamily="Noto Sans SC"
         WindowStartupLocation="CenterScreen">
 
   <!-- 骨架窗口：面板界面接入前只占位。内容结构由 UI/Panel 负责替换。 -->

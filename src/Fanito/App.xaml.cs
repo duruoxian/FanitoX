@@ -314,6 +314,10 @@ public partial class App : Application
                     // The other ways the panel can be laid out on shorter screens, and the scrollbar fallback.
                     for (int layout = 1; layout < PanelWindow.LayoutCount; layout++)
                         Panel.RenderToPng(Path.Combine(renderDir, $"panel-layout{layout}.png"), layout);
+                    // README links this file by name, so the render writes it directly: the two-column layout is
+                    // always the last entry in Layouts (Layouts[3] today) and goes through the same path as
+                    // panel-layout{N}.png, which keeps the two images byte-for-byte identical.
+                    Panel.RenderToPng(Path.Combine(renderDir, "panel-two-columns.png"), PanelWindow.LayoutCount - 1);
                     Panel.RenderOverflowToPng(Path.Combine(renderDir, "panel-scroll.png"), 420);
                     Panel.ProbeLayouts();
                     string[] names = { "general", "tray", "fans", "alerts" };

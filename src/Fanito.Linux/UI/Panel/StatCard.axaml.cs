@@ -18,13 +18,13 @@ public partial class StatCard : UserControl
         set => TitleText.Text = value;
     }
 
-    /// <summary>The big number ("50%", "8.2 GB", "132 W").</summary>
+    /// <summary>The big number ("50%", "8.2 GiB", "132 W").</summary>
     public string Headline
     {
         set => HeadlineText.Text = value;
     }
 
-    /// <summary>The quiet line under it ("3.48 GHz", "52% · 15.7 GB").</summary>
+    /// <summary>The quiet line under it ("3.48 GHz", "52% · 15.7 GiB").</summary>
     public string Caption
     {
         set => CaptionText.Text = value;

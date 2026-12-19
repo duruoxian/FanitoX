@@ -65,5 +65,11 @@ dotnet src/Fanito.Linux/bin/Release/net10.0/fanito.dll --demo --render-dir=docs 
 `--probe` 会额外打印 `/sys/class/hwmon` 下每个目录的 name 与 temp/fan/power 属性，
 `[rw]` 是「当前用户实际能否读写」的打开结果（不是只看 mode 位）。
 
-`--render-dir` 用 Avalonia.Headless + Skia 渲染，Windows 上也能跑（同一份 UI 代码），
-输出 `panel-linux.png`、`panel-linux-dark.png`、`panel-linux-two-columns.png`。
+`--render-dir` 用 Avalonia.Headless + Skia 渲染，Windows 上也能跑（同一份 UI 代码）。
+出图文件名与 Windows 版同一套规则：Windows 的名字里插 `-linux`，深色沿用 `-dark` 后缀。
+
+- 面板：`panel-linux.png`、`panel-linux-dark.png`、`panel-linux-two-columns.png`（两栏，`Layouts[3]`）
+- 布局：`panel-linux-layout1.png`、`panel-linux-layout2.png`（更矮 / 最紧凑的一栏档）
+- 矮屏滚动：`panel-linux-scroll.png`、`panel-linux-scroll-dark.png`（定高 420 DIP，ScrollViewer 出滚动条）、
+  `panel-linux-scroll-narrow.png`（一栏 396 宽、同样 420 DIP）
+- 设置：`settings-linux.png`、`settings-linux-dark.png`（单页，浅 / 深各一张）
