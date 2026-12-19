@@ -396,9 +396,11 @@ public partial class PanelWindow : Window
         ErrorNote.Visibility = Visibility.Collapsed;
         ApplyLayout(Layouts[^1]);
         Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
-        Scroll.UpdateLayout();
+        // The layout pass has to come last here: the scroll viewer only learns its viewport when the layout
+        // manager finishes a pass, and without that the thumb is never shown.
         Scroll.Measure(new Size(Width, height));
         Scroll.Arrange(new Rect(0, 0, Width, height));
+        Scroll.UpdateLayout();
         UiCapture.Save(Scroll, path, cornerRadius: 12);
     }
 
