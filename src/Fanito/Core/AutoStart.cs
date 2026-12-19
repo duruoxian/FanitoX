@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using System.Xml.Linq;
@@ -9,6 +11,31 @@ namespace Fanito.Core;
 public static class AutoStart
 {
     private const string TaskName = "Fanito";
+
+    /// <summary>
+    /// schtasks writes its messages (and its XML) with the system OEM code page, not UTF-8. Decoding them as
+    /// UTF-8 turned the Chinese "找不到" into mojibake, which made the missing-task check see a generic
+    /// failure. The XML declaration says UTF-16 but the redirected bytes are OEM, so both pipes are decoded
+    /// with GetOEMCP().
+    /// </summary>
+    private static readonly Encoding ConsoleEncoding = ResolveConsoleEncoding();
+
+    private static Encoding ResolveConsoleEncoding()
+    {
+        try
+        {
+            // Code pages other than UTF-8 need the provider registered on .NET Core.
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding((int)GetOEMCP());
+        }
+        catch
+        {
+            return Encoding.UTF8;
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
 
     /// <summary>Why the last <see cref="Set"/> call failed, for the message the user gets.</summary>
     public static string? LastFailure { get; private set; }
@@ -58,15 +85,19 @@ public static class AutoStart
         var query = Run($"/Query /TN {TaskName}");
         if (!query.Ok)
         {
-            // "Not found" and "access denied" both exit non-zero. Only the second one is a real failure:
-            // deleting a task that is already gone must not be reported as an error.
+            // "Not found" and "access denied" both exit non-zero, and timeouts / a missing schtasks.exe
+            // reach here as a failure too. Only the explicit "task does not exist" case counts as success.
             if (LooksLikeAccessDenied(query.Output))
             {
                 LastFailure = FirstLine(query.Output) ?? "没有权限删除计划任务。";
                 return false;
             }
 
-            return true;
+            if (LooksLikeMissingTask(query.Output))
+                return true;
+
+            LastFailure = FirstLine(query.Output) ?? "查询计划任务失败。";
+            return false;
         }
 
         var (deleted, deleteOutput) = Run($"/Delete /TN {TaskName} /F");
@@ -87,6 +118,14 @@ public static class AutoStart
             || output.Contains("拒绝访问", StringComparison.Ordinal)
             || output.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>"No such task" in the locales schtasks ships: the one failure that is success for a delete.</summary>
+    private static bool LooksLikeMissingTask(string output)
+        => output.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("找不到", StringComparison.Ordinal)
+            || output.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("不存在", StringComparison.Ordinal)
+            || output.Contains("No such", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Runs schtasks with both output pipes drained and a hard timeout: neither a full pipe buffer nor a
     /// hung task can block the caller forever, and a timeout is reported as a failure instead of throwing
@@ -102,6 +141,8 @@ public static class AutoStart
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = ConsoleEncoding,
+                StandardErrorEncoding = ConsoleEncoding,
             });
             if (process is null)
                 return (false, "");

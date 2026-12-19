@@ -636,8 +636,10 @@ public sealed class LinuxFanController : IFanController, IDisposable
 
     /// <summary>
     /// 显式路径可以是 hwmon 目录、pwm1 文件，也可以是 /sys/class/hwmon 这类父目录。
-    /// 显式路径不强制要求 name 是 HP，方便用户接自己的 hwmon 驱动；
-    /// 但 Linux 上必须是 /sys 下的真实目录（不是符号链接），否则自制 FIFO/设备会把构造卡死。
+    /// 显式路径不强制要求 name 是 HP，方便用户接自己的 hwmon 驱动。
+    /// /sys/class/hwmon/hwmonN 本身就是目录符号链接，所以这里先解析到真实路径，
+    /// 再要求真实路径落在 /sys 下（防止把 FANITO_HWMON_PATH 指向自制的 FIFO/设备目录），
+    /// 而不是直接拒绝所有符号链接——那会把最常用的写法判成非法。
     /// </summary>
     private static string? ResolveExplicit(string raw)
     {
@@ -648,8 +650,13 @@ public sealed class LinuxFanController : IFanController, IDisposable
         if (!Directory.Exists(path))
             return null;
 
-        if (OperatingSystem.IsLinux() && (!UnixIdentity.IsSysfsPath(path) || UnixIdentity.IsSymbolicLink(path)))
-            return null;
+        if (OperatingSystem.IsLinux())
+        {
+            var real = ResolveRealDirectory(path);
+            if (real is null || !UnixIdentity.IsSysfsPath(real))
+                return null;
+            path = real;
+        }
 
         if (HasPwm(path))
             return path;
@@ -665,6 +672,26 @@ public sealed class LinuxFanController : IFanController, IDisposable
         }
 
         return null;
+    }
+
+    /// <summary>解析目录符号链接的最终目标；不是链接就返回原路径，解析失败返回 null。</summary>
+    private static string? ResolveRealDirectory(string path)
+    {
+        try
+        {
+            var info = new DirectoryInfo(path);
+            if (info.ResolveLinkTarget(returnFinalTarget: true) is DirectoryInfo target)
+                return target.FullName;
+
+            return info.FullName;
+        }
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or ArgumentException
+                                      or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private static string? AutoDetectHp(string root)

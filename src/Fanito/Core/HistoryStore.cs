@@ -14,8 +14,14 @@ public sealed class HistoryStore
 
     private readonly List<Sample> _samples = new();
     private readonly object _sync = new();
+    // Serialises the two writers (poll thread and exit path) without holding _sync during file I/O:
+    // the UI reads a window from _sync on every refresh.
+    private readonly object _saveSync = new();
     private readonly string? _path;
     private DateTime _lastSave = DateTime.MinValue;
+    private long _saveVersion;
+    private long _writtenVersion;
+    private bool _freshRun = true;
 
     public HistoryStore(string? path, bool load = true)
     {
@@ -40,7 +46,7 @@ public sealed class HistoryStore
                     recent = recent.GetRange(recent.Count - MaxSamples, MaxSamples);
                 lock (_sync)
                 {
-                    _samples.AddRange(KeepLastRun(recent));
+                    _samples.AddRange(KeepCurrentRun(recent));
                 }
             }
         }
@@ -63,10 +69,21 @@ public sealed class HistoryStore
         lock (_sync)
         {
             // Sleep/suspend leaves a gap that the chart (which spaces samples by index) would draw as a
-            // continuous line. Put an empty sample in between so the series break there.
+            // continuous line. Put an empty sample in between so the series break there. The first sample
+            // of a new session is also separated from the previous run's tail, but that one has to be
+            // remembered in the file: on the next start only the current run is kept.
             if (_samples.Count > 0 && sample.Time - _samples[^1].Time > RunGap)
-                _samples.Add(new Sample { Time = sample.Time - TimeSpan.FromTicks(1), IsGap = true });
+            {
+                _samples.Add(new Sample
+                {
+                    Time = sample.Time - TimeSpan.FromTicks(1),
+                    IsGap = true,
+                    GapBreaksRun = _freshRun,
+                });
+            }
+
             _samples.Add(sample);
+            _freshRun = false;
             Trim(sample.Time);
         }
     }
@@ -77,6 +94,7 @@ public sealed class HistoryStore
         {
             _samples.Clear();
             _samples.AddRange(samples.OrderBy(x => x.Time));
+            _freshRun = false;
             if (_samples.Count > 0)
                 Trim(_samples[^1].Time);
         }
@@ -96,50 +114,87 @@ public sealed class HistoryStore
 
     public void MaybeSave(DateTime now, bool force)
     {
-        // The poll timer and the exit path both save; the lock is held over the check so they cannot
-        // interleave their writes on the same file.
+        // Same throttle for the poll timer and the exit path. The copy is taken under _sync; the file
+        // write happens outside it so a UI GetWindow never waits for the disk.
+        List<Sample>? copy = null;
+        long version = 0;
         lock (_sync)
         {
             if (!force && (now - _lastSave) < SaveInterval)
                 return;
             _lastSave = now;
-            SaveLocked();
+            if (_path is not null)
+            {
+                copy = Downsample();
+                version = ++_saveVersion;
+            }
+        }
+
+        if (copy is not null)
+            Save(copy, version);
+    }
+
+    /// <summary>
+    /// Writes the downsampled history through a temporary file; two writers are serialised here. The version
+    /// keeps an older snapshot (taken before a newer one) from overwriting the newer file when the threads
+    /// reach this lock in the other order.
+    /// </summary>
+    private void Save(List<Sample> copy, long version)
+    {
+        if (_path is null)
+            return;
+        lock (_saveSync)
+        {
+            if (version < _writtenVersion)
+                return;
+            _writtenVersion = version;
+            string temp = _path + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(copy));
+                if (File.Exists(_path))
+                    File.Replace(temp, _path, _path + ".bak", ignoreMetadataErrors: true);
+                else
+                    File.Move(temp, _path);
+            }
+            catch (Exception ex)
+            {
+                App.Log("history: save failed: " + ex.Message);
+                try
+                {
+                    if (File.Exists(temp))
+                        File.Delete(temp);
+                }
+                catch
+                {
+                }
+            }
         }
     }
 
     /// <summary>
-    /// Writes the downsampled history through a temporary file. Callers hold <c>_sync</c>.
+    /// Drops the previous run's samples. A gap marker flagged as a run boundary is the exact start of the
+    /// current run; a gap inside one run (suspend/resume) is kept so both sides of it survive a restart.
     /// </summary>
-    private void SaveLocked()
+    private static List<Sample> KeepCurrentRun(List<Sample> samples)
     {
-        if (_path is null)
-            return;
-        string temp = _path + ".tmp";
-        try
+        for (int i = samples.Count - 1; i >= 0; i--)
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(Downsample()));
-            if (File.Exists(_path))
-                File.Replace(temp, _path, _path + ".bak", ignoreMetadataErrors: true);
-            else
-                File.Move(temp, _path);
+            if (samples[i].IsGap && samples[i].GapBreaksRun)
+                return samples.GetRange(i + 1, samples.Count - i - 1);
         }
-        catch (Exception ex)
-        {
-            App.Log("history: save failed: " + ex.Message);
-            try
-            {
-                if (File.Exists(temp))
-                    File.Delete(temp);
-            }
-            catch
-            {
-            }
-        }
+
+        // Markers but no run boundary: everything here belongs to one run, so keep the suspend breaks.
+        if (samples.Any(x => x.IsGap))
+            return samples;
+
+        // Files written before gap markers existed can only be trimmed by a raw time gap.
+        return KeepLastRun(samples);
     }
 
     /// <summary>
     /// The chart spaces samples by index, so samples from an earlier run must not sit next to the new ones.
-    /// Keeps only the tail after the last gap.
+    /// Legacy fallback for files written before gap markers were stored: keeps only the tail after the last gap.
     /// </summary>
     private static List<Sample> KeepLastRun(List<Sample> samples)
     {
@@ -159,9 +214,16 @@ public sealed class HistoryStore
         var last = DateTime.MinValue;
         foreach (var sample in _samples)
         {
-            // Gap markers only exist so the chart breaks the line; the stored gap itself does that on load.
+            // Gap markers are stored too: without them the next Load cannot tell a suspend break inside one
+            // run (keep both sides) from the boundary of the previous run (trim to the current run).
             if (sample.IsGap)
+            {
+                list.Add(sample);
+                // Do not advance `last`: the sample right after the marker is only one tick later and has
+                // to pass the FileStep check against the last real sample.
                 continue;
+            }
+
             if (list.Count == 0 || sample.Time - last >= FileStep)
             {
                 list.Add(sample);

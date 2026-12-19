@@ -45,6 +45,9 @@ public sealed class AlertMonitor : IDisposable
     /// <summary>最近一次采集/评估失败的原因；成功时为 null。</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>最近一次非 IO 类（编程/状态）异常，保留完整对象与堆栈供诊断。</summary>
+    public Exception? LastException { get; private set; }
+
     public void Start()
     {
         if (_disposed)
@@ -112,16 +115,30 @@ public sealed class AlertMonitor : IDisposable
         catch (OperationCanceledException)
         {
         }
+        catch (Exception e) when (IsRecoverable(e))
+        {
+            // 采集/文件类失败：下一轮再试，不升级成进程错误。
+            LastError = e.Message;
+        }
         catch (Exception e)
         {
-            // async void 里漏出去的异常会直接终结进程；提醒失败只记下原因，下一轮再试。
-            LastError = e.Message;
+            // 编程/状态错误不能只压成一行文本：保留完整异常并写到 Trace，避免被静默吞掉。
+            LastError = e.ToString();
+            LastException = e;
+            System.Diagnostics.Trace.TraceError("AlertMonitor tick failed: " + e);
         }
         finally
         {
             Interlocked.Exchange(ref _ticking, 0);
         }
     }
+
+    private static bool IsRecoverable(Exception e)
+        => e is IOException
+            or UnauthorizedAccessException
+            or InvalidOperationException
+            or NotSupportedException
+            or ObjectDisposedException;
 
     private void ReloadIfStale()
     {

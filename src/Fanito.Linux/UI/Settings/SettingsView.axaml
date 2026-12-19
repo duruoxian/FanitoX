@@ -220,7 +220,7 @@
                      Watermark="/sys/class/hwmon/hwmonN，留空自动探测 HP hwmon"
                      TextChanged="OnHwmonPathChanged" />
             <TextBlock Classes="CardHint"
-                       Text="只接受 /sys 下的真实目录；改动保存后，下次启动用于探测 pwm 通道。" />
+                       Text="只接受 /sys 下的目录（/sys/class/hwmon/hwmonN 这类符号链接会解析到真实路径）；改动保存后，下次启动用于探测 pwm 通道。" />
           </StackPanel>
 
           <StackPanel Orientation="Horizontal" Spacing="8">

@@ -44,6 +44,9 @@ public sealed class SettingsRuntime : IDisposable
     /// <summary>最近一次仲裁失败的原因（写 pwm1_enable 没权限等）；没有则为 null。</summary>
     public string? LastArbitrationError { get; private set; }
 
+    /// <summary>最近一次非 IO 类仲裁异常，保留完整对象与堆栈供诊断。</summary>
+    public Exception? LastArbitrationException { get; private set; }
+
     public static SettingsRuntime Start(
         SettingsContext context,
         Func<Window?>? panel = null,
@@ -102,16 +105,30 @@ public sealed class SettingsRuntime : IDisposable
             var result = await _arbitration.YieldIfNeededAsync().ConfigureAwait(true);
             LastArbitrationError = result.Error;
         }
+        catch (Exception e) when (IsRecoverable(e))
+        {
+            // 采样/权限类失败：记录原因，下一轮再试。
+            LastArbitrationError = e.Message;
+        }
         catch (Exception e)
         {
-            // async void 的未观察异常会结束进程；仲裁失败只记录原因。
-            LastArbitrationError = e.Message;
+            // 编程/状态错误保留完整异常并写到 Trace，不要压成一行文本吞掉。
+            LastArbitrationError = e.ToString();
+            LastArbitrationException = e;
+            System.Diagnostics.Trace.TraceError("SettingsRuntime arbitration tick failed: " + e);
         }
         finally
         {
             _ticking = false;
         }
     }
+
+    private static bool IsRecoverable(Exception e)
+        => e is IOException
+            or UnauthorizedAccessException
+            or InvalidOperationException
+            or NotSupportedException
+            or ObjectDisposedException;
 
     public void Dispose()
     {

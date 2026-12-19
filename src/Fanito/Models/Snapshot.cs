@@ -18,6 +18,9 @@ public sealed class Sample
     public DateTime Time { get; set; }
     /// <summary>An empty sample that only breaks the line where the machine was suspended or restarted.</summary>
     public bool IsGap { get; set; }
+
+    /// <summary>For a gap sample: this point is where a new session started, so older runs are dropped on load.</summary>
+    public bool GapBreaksRun { get; set; }
     public float? CpuTemp { get; set; }
     public float? GpuTemp { get; set; }
     public float? SsdTemp { get; set; }

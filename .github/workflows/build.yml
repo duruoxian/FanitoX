@@ -182,7 +182,13 @@ jobs:
         run: |
           set -eu
           VERSION="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/Fanito.Linux/Fanito.Linux.csproj | head -n 1)"
-          [ -n "$VERSION" ] || { echo "::error::读不到 csproj 里的 <Version>"; exit 1; }
+          WIN_VERSION="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/Fanito/Fanito.csproj | head -n 1)"
+          [ -n "$VERSION" ] || { echo "::error::读不到 src/Fanito.Linux/Fanito.Linux.csproj 里的 <Version>"; exit 1; }
+          [ -n "$WIN_VERSION" ] || { echo "::error::读不到 src/Fanito/Fanito.csproj 里的 <Version>"; exit 1; }
+          if [ "$VERSION" != "$WIN_VERSION" ]; then
+            echo "::error::两个 csproj 的版本不一致：Linux=$VERSION，Windows=$WIN_VERSION；先统一版本再发版"
+            exit 1
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       # 发版说明由文档代理写在 artifacts/release-notes-<版本>.md；缺文件就早点失败，别发一个空正文的 Release。

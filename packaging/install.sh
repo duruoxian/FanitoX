@@ -116,16 +116,24 @@ verify_checksum() {
     say "校验和一致：$actual"
 }
 
-# 解包后检查符号链接有没有指向解包目录之外；绝对路径或带 .. 的链接一律拒绝
+# 复制前检查符号链接：指向绝对路径、或解析后跑到发布目录外面的，一律拒绝安装。
+# tar 解包分支与 --src <目录> 分支都走这里，目录树内部的相对链接照常保留。
 reject_unsafe_links() {
-    local dir="$1" link target
+    local dir="$1" root link target parent resolved
+    root="$(cd "$dir" && pwd -P)"
     while IFS= read -r link; do
         [ -n "$link" ] || continue
         target="$(readlink "$link" 2>/dev/null || true)"
         [ -n "$target" ] || continue
         case "$target" in
             /*) die "发布包里的 $link 指向绝对路径 $target，拒绝安装" ;;
-            *..*) die "发布包里的 $link 指向 $target，含 .. 路径，拒绝安装" ;;
+        esac
+        parent="$(dirname "$link")"
+        resolved="$(cd "$parent" 2>/dev/null && cd "$(dirname "$target")" 2>/dev/null \
+            && printf '%s/%s' "$(pwd -P)" "$(basename "$target")")" || continue
+        case "$resolved" in
+            "$root"|"$root"/*) ;;
+            *) die "发布包里的 $link 指向 $resolved，跑到发布目录外面，拒绝安装" ;;
         esac
     done <<EOF
 $(find "$dir" -type l 2>/dev/null)
@@ -206,6 +214,8 @@ resolve_payload() {
 install_app() {
     resolve_payload
     [ -f "$PAYLOAD/$APP_NAME" ] || die "$PAYLOAD 里没有 $APP_NAME，不像 Fanito 的发布目录"
+    # 复制前统一检查链接：--src <目录> 与 tar 解包两条路径都覆盖，防止 cp -a 把越界链接搬进安装目录
+    reject_unsafe_links "$PAYLOAD"
 
     VERSION="$(detect_version "$PAYLOAD" || true)"
     [ -n "$VERSION" ] || VERSION="unknown"
@@ -411,11 +421,11 @@ uninstall_all() {
         fi
     fi
 
-    # 收尾：只删自己建的空目录（非空会保留）
+    # 收尾：只删自己建的空目录（非空会保留）；$PREFIX 本身可能是 ~/.local 这类共用目录，不回收到它
     local d
     for d in "$ICON_DIR" "$PREFIX/share/icons/hicolor/512x512" \
              "$PREFIX/share/icons/hicolor" "$PREFIX/share/icons" \
-             "$APPLICATIONS_DIR" "$PREFIX/share" "$BIN_DIR" "$PREFIX/opt" "$PREFIX"; do
+             "$APPLICATIONS_DIR" "$PREFIX/share" "$BIN_DIR" "$PREFIX/opt"; do
         if [ -d "$d" ]; then
             rmdir --ignore-fail-on-non-empty "$d" 2>/dev/null || true
         fi

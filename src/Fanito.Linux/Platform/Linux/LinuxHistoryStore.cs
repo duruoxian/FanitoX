@@ -101,12 +101,24 @@ public sealed class LinuxHistoryStore : IHistoryStore
         if (path is null)
             return;
 
+        var source = path;
+        bool migrated = false;
+
         try
         {
             if (!File.Exists(path))
-                return;
+            {
+                // 0.2.1 之前历史写在 $XDG_DATA_HOME/fanito/history.json；升级后第一次读新路径时
+                // 把旧文件读进来并写回新位置，避免用户原有的一小时历史静默消失。
+                var legacy = LegacyHistoryPath();
+                if (legacy is null || string.Equals(legacy, path, StringComparison.Ordinal) || !File.Exists(legacy))
+                    return;
 
-            var json = File.ReadAllText(path);
+                source = legacy;
+                migrated = true;
+            }
+
+            var json = File.ReadAllText(source);
             if (string.IsNullOrWhiteSpace(json))
                 return;
 
@@ -132,10 +144,36 @@ public sealed class LinuxHistoryStore : IHistoryStore
                 if (_points.Count > 0)
                     Trim(_points[^1].Time);
             }
+
+            if (migrated && _points.Count > 0)
+                Save();
         }
         catch
         {
             // 旧文件损坏/无权限：当成空历史继续。
+        }
+    }
+
+    /// <summary>旧版本的历史位置（$XDG_DATA_HOME/fanito/history.json）。只用于一次性迁移。</summary>
+    private static string? LegacyHistoryPath()
+    {
+        try
+        {
+            var home = Environment.GetEnvironmentVariable("HOME");
+            if (string.IsNullOrWhiteSpace(home))
+                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(home))
+                return null;
+
+            var data = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            if (string.IsNullOrWhiteSpace(data) || !System.IO.Path.IsPathRooted(data))
+                data = System.IO.Path.Combine(home, ".local", "share");
+
+            return System.IO.Path.Combine(data, "fanito", "history.json");
+        }
+        catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException)
+        {
+            return null;
         }
     }
 

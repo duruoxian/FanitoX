@@ -26,12 +26,14 @@ Linux 版（Avalonia 11.3.24 / net10.0）。面板、图表、设置页、托盘
 - 路径：
   - 设置 `$XDG_CONFIG_HOME/fanito/settings.json`（目录与文件 0700 / 0600）；
   - 历史 `$XDG_STATE_HOME/fanito/thermal-history.json`，日志 `$XDG_STATE_HOME/fanito/fanito.log`；
+    升级后第一次读新路径时，若旧位置 `$XDG_DATA_HOME/fanito/history.json` 存在会读入并写回新路径（旧文件保留）；
   - socket `$XDG_RUNTIME_DIR/fanito.sock`，`XDG_RUNTIME_DIR` 缺失或不可信（相对路径、组/其他可写，如 `/tmp`）时
     统一回退 `~/.cache/fanito`。`--probe` 打印的就是运行时实际使用的值。
 - 落盘统一走 `Core/AtomicFile`：同目录临时文件（pid + Guid）→ `Flush(flushToDisk)` → `rename` 覆盖 → fsync 目录。
   设置与历史都不会留下半个 JSON；目标位置的符号链接会被 rename 替换，不会被写穿。
 - 命令行：`--version`、`--exit`、`--probe`、`--render-dir=<dir>`、`--demo`、`--tray`；
-  `--tab=settings` 会在再次启动时转发给已运行实例并直接打开设置页。
+  再次启动时 `--tab=...` 转发给已运行实例并打开设置页，`--mode=Auto|Quiet|Balanced|Strong|Manual`
+  （也接受 `performance`，映射到 `Strong`）先在首个实例上应用档位再显示面板。
   `--exit` 找到运行中的实例返回 0，否则返回 1（不再返回 3）。
 - 单实例：`fanito.lock` 用 `flock`（`FileShare.None`）+ `fanito.sock`。运行期目录必须是本用户私有的 0700 目录；
   锁文件 0600、打开前拒绝符号链接；socket 路径超长时回落到 `/tmp/fanito-<uid>-<hash>`，
@@ -40,7 +42,8 @@ Linux 版（Avalonia 11.3.24 / net10.0）。面板、图表、设置页、托盘
   只读原因按后端分开记录（hwmon / platform_profile），每次真正写入前重新探测权限，
   瞬时失败恢复后无需重启进程；交还时优先恢复启动时读到的 `platform_profile`。
 - 设置里的 `HwmonPath` 可指定 hwmon 目录，优先级低于构造参数与环境变量
-  `FANITO_HWMON_PATH` / `FANITO_HWMON`；hwmon 路径只接受 `/sys` 下的真实目录。
+  `FANITO_HWMON_PATH` / `FANITO_HWMON`；hwmon 路径只接受 `/sys` 下的目录，
+  `/sys/class/hwmon/hwmonN` 这类符号链接会先解析到真实路径再校验前缀。
 - 历史里的 `FanValues` 统一是每路风扇的百分比（`pwmN` 折算成 0–100）；RPM 只出现在风扇行的读数里。
 
 ## 运行时

@@ -95,10 +95,11 @@ public partial class App : Application
     /// <summary>第二个实例要执行的动作：设置页 / 面板，并带上 --tab/--mode 参数。</summary>
     private static string ForwardCommand(CommandLineOptions options)
     {
-        if (string.Equals(options.Tab, "settings", StringComparison.OrdinalIgnoreCase))
-            return "settings";
+        // 设置页命令保留 --tab/--mode；接收端（SingleInstanceRouter）会解析这两个参数。
+        var command = string.Equals(options.Tab, "settings", StringComparison.OrdinalIgnoreCase)
+            ? "settings"
+            : SingleInstanceCommands.Show;
 
-        var command = SingleInstanceCommands.Show;
         if (!string.IsNullOrWhiteSpace(options.Tab))
             command += " --tab=" + Clean(options.Tab);
         if (!string.IsNullOrWhiteSpace(options.Mode))
