@@ -44,8 +44,8 @@ public sealed class DemoFanController : IFanController
         // 两路都算可控：演示界面不区分“只读转速”，手动滑块与目标标记都要能画。
         IReadOnlyList<FanState> fans = new[]
         {
-            new FanState("demo:fan1", "CPU Fan", Rpm(cpu, 800f, 22f), cpu, Controllable: true, Manual: IsManual),
-            new FanState("demo:fan2", "GPU Fan", Rpm(gpu, 700f, 20f), gpu, Controllable: true, Manual: IsManual),
+            new FanState("demo:fan1", "CPU 风扇", Rpm(cpu, 800f, 22f), cpu, Controllable: true, Manual: IsManual),
+            new FanState("demo:fan2", "GPU 风扇", Rpm(gpu, 700f, 20f), gpu, Controllable: true, Manual: IsManual),
         };
         return Task.FromResult(fans);
     }

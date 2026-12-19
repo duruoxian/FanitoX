@@ -160,12 +160,13 @@
                          VerticalAlignment="Bottom" />
               <TextBlock x:Name="TempValue"
                          Text="—"
-                         FontSize="32"
+                         FontSize="30"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource TextPrimary}" />
               <TextBlock x:Name="TempMax"
                          Text="最高 —"
-                         Margin="10,0,0,6"
+                         Margin="6,0,0,5"
+                         FontSize="12"
                          Foreground="{DynamicResource TextSecondary}"
                          VerticalAlignment="Bottom" />
             </StackPanel>

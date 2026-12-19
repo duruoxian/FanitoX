@@ -17,8 +17,8 @@ Windows / Linux 上的风扇调速与温度监控：托盘常驻，点开面板�
 
 | 平台 | 安装包 | 怎么装 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [`Fanito-0.2.0-win-x64.zip`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
-| Linux x64 | [`Fanito-0.2.0-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，`./install.sh`，自带运行时 |
+| Windows 10 / 11 x64 | [`Fanito-0.2.1-win-x64.zip`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
+| Linux x64 | [`Fanito-0.2.1-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，`./install.sh`，自带运行时 |
 
 <details>
 <summary>Windows 首次运行</summary>
@@ -44,7 +44,7 @@ Linux 版（三张图同环境）：
 | --- | --- | --- |
 | <img src="docs/panel-linux.png" alt="Linux 面板" width="340"> | <img src="docs/panel-linux-dark.png" alt="Linux 深色面板" width="340"> | <img src="docs/panel-linux-two-columns.png" alt="Linux 两栏面板" width="470"> |
 
-*Linux（WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），`~/fanito` 为从 `/mnt/d/study/项目/FanitoWin/out/linux-x64` 拷入的副本。Ubuntu 虚拟机路径已放弃：本机无 VBoxManage（PATH 与 `/c/Program Files/Oracle` 均无），VMware Workstation 目录缺 `vmrun.exe`/`vmware.exe`；known_hosts 里的 192.168.56.103、192.168.88.128 ping 均 100% 丢包，ssh `ConnectTimeout=6` 到 `.103` 报 `Connection timed out`。）。*
+*Linux 版用与 Windows 同一套面板设计（Avalonia 11）。三张图是 `fanito --demo --render-dir=<目录>` 的离屏渲染结果，渲染环境为 WSL2 的 Ubuntu 24.04（内核 6.18），所以数值是演示数据、不是真机传感器读数。*
 
 ## 功能
 
@@ -59,16 +59,16 @@ Linux 版（三张图同环境）：
 - **细滚动条**：面板比屏幕高时出现一条跟随主题的细滚动条，不挡内容。
 - **自适应面板**：屏幕放不下时先收紧图表，再不够就改成左右两栏。
 
-Windows 版上述界面均已可用；Linux 0.2.0 的采集、风扇控制、设置、托盘与面板也已落地，验证范围见「状态」。
+Windows 版上述界面均已可用；Linux 0.2.1 的采集、风扇控制、设置、托盘与面板也已落地，验证范围见「状态」。
 
 ## Linux 安装与权限
 
 需要 x86_64 的 glibc 发行版和 tar；包是自包含的，不用另装 .NET。
 
 ```bash
-mkdir Fanito-0.2.0-linux-x64
-tar -xzf Fanito-0.2.0-linux-x64.tar.gz -C Fanito-0.2.0-linux-x64
-cd Fanito-0.2.0-linux-x64
+mkdir Fanito-0.2.1-linux-x64
+tar -xzf Fanito-0.2.1-linux-x64.tar.gz -C Fanito-0.2.1-linux-x64
+cd Fanito-0.2.1-linux-x64
 ./install.sh
 ```
 
@@ -116,15 +116,16 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 
 ## 状态
 
-0.2.0 是预览版。Windows 部分沿用 v0.1.2 的实机记录（0.2.0 只改了版本号），Linux 是第一次发布，已在 WSL2 上完成构建与启动核对。
+0.2.1 是预览版：相对 0.2.0 只修了窄面板的文字截断、演示风扇名称与 `--probe` 说明，Windows 程序本身没有改动。Windows 部分沿用 v0.1.2 的实机记录，Linux 已在 WSL2 上完成构建、启动与 headless 出图核对。
 
 **已实机验证**
 
 - Windows（2026-12-19，HP Victus 16-r0xxx / i7-13620H / RTX 4060 / Windows 11，开着内存完整性）：CPU 温度、频率、功耗、SSD 温度、电池、风扇转速读取；HP 风扇写入的进入、单发改档、续期、交还；「强冷」超过固件 120 秒时限仍保持；退出时交还固件。
 - Windows：面板、设置各标签页、托盘图标（浅色与深色）、普通权限读数；运行时再次启动唤出面板；`--exit` 能让管理员实例退出并交还风扇；面板超高时自动收紧与窗口圆角。
-- Linux：WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），`~/fanito` 为从 `/mnt/d/study/项目/FanitoWin/out/linux-x64` 拷入的副本。Ubuntu 虚拟机路径已放弃：本机无 VBoxManage（PATH 与 `/c/Program Files/Oracle` 均无），VMware Workstation 目录缺 `vmrun.exe`/`vmware.exe`；known_hosts 里的 192.168.56.103、192.168.88.128 ping 均 100% 丢包，ssh `ConnectTimeout=6` 到 `.103` 报 `Connection timed out`。在这套环境上跑过：
-  1. 产物 apphost 实为小写 `fanito`（任务写的是 `Fanito`）：`ELF 64-bit LSB pie executable, x86-64, stripped`，78352 B；拷入 `~/fanito` 后 `chmod +x`，`test -x` 通过。
-  2. `./fanito --version` -> `fanito 0.2.0+8dc4a0ae8b (linux-x64)`。
+- Linux：WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），自包含产物拷到 `~/fanito` 后跑过：
+  1. `./fanito --version` -> `fanito 0.2.1+3864970ac8b (linux-x64)`，`--probe` 退出码 0。
+  2. `./fanito --render-dir=$HOME/shots` 离屏渲染出 README 里那三张 Linux 面板图（396×862、396×862、620×551）。
+  3. 说明：WSL2 没有真实 hwmon 与风扇，所以只验证了启动、路径解析和离屏渲染；传感器读数与风扇写入要在真实笔记本上才能验。
 
 **尚未验证**
 

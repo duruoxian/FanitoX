@@ -74,7 +74,7 @@ internal static class Program
         Console.WriteLine($"state      : {paths.StateDir}");
         Console.WriteLine($"runtime-dir: {paths.RuntimeDir}");
         Console.WriteLine($"socket     : {paths.SocketFile}");
-        Console.WriteLine("note       : 骨架阶段只报路径与运行时，hwmon/RAPL/NVML 明细由传感器实现补充。");
+        Console.WriteLine("note       : 传感器明细由 LinuxSensorSource 采集：hwmon / RAPL / platform_profile 缺项表示系统没有对应接口。");
         return ExitCodes.Ok;
     }
 

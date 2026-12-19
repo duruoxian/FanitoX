@@ -11,7 +11,7 @@
     <ApplicationIcon>Assets\fanito.ico</ApplicationIcon>
     <AssemblyName>Fanito</AssemblyName>
     <RootNamespace>Fanito</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Product>Fanito for Windows</Product>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

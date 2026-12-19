@@ -399,7 +399,7 @@ public partial class PanelView : UserControl
         SyncMode();
 
         bool cpuOk = sample.CpuTemp.HasValue, gpuOk = sample.GpuTemp.HasValue;
-        ChipTitle.Text = cpuOk && gpuOk ? "CPU · GPU" : cpuOk ? "CPU" : gpuOk ? "GPU" : "芯片";
+        ChipTitle.Text = cpuOk && gpuOk ? "CPU·GPU" : cpuOk ? "CPU" : gpuOk ? "GPU" : "芯片";
         TempValue.Text = PanelFormat.Temp(sample.ChipTemp, Fahrenheit);
 
         float peak = float.MinValue;
@@ -544,7 +544,7 @@ public partial class PanelView : UserControl
         CardNet.SetSeries(x => x.NetDownBps is double down ? (float)down : null, _window);
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
-        CardDisk.Headline = snapshot.DiskTotalGb > 0 ? $"已用 {PanelFormat.Gb(diskUsed)} GB" : "—";
+        CardDisk.Headline = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Gb(diskUsed)} GB" : "—";
         CardDisk.Caption = snapshot.DiskTotalGb > 0 ? $"{PanelFormat.Pct(sample.DiskUsedPercent)} · {PanelFormat.Gb(snapshot.DiskTotalGb)} GB" : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 

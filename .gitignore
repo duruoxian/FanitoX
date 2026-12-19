@@ -7,3 +7,6 @@ tools/icon-preview.png
 .vs/
 tools/Probe/*-out.txt
 HAWK.sys
+
+# 本机构建输出
+out/
