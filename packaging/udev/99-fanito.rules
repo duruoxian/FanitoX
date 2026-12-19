@@ -1,0 +1,18 @@
+# Fanito 风扇控制 udev 规则
+#
+# 目的：hwmon 暴露的 pwm1 / pwm1_enable 默认只有 root 可写，
+#       这里把它们放宽成 0664（属主 rw、fanito 组 rw、其他只读），
+#       fanito 组的用户不用 root 就能写手动接管模式与占空比。
+#
+# 安装：
+#   sudo install -D -m 644 packaging/udev/99-fanito.rules /etc/udev/rules.d/99-fanito.rules
+#   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hwmon
+#   或者直接：./install.sh --with-udev（会建 fanito 组并把当前用户加进去，重新登录后生效）
+#
+# 注意：GROUP 必须真实存在，否则 udev 无法 chmod，规则等于没装。
+
+SUBSYSTEM=="hwmon", ACTION=="add|change", KERNEL=="pwm1", MODE="0664", GROUP="fanito"
+SUBSYSTEM=="hwmon", ACTION=="add|change", KERNEL=="pwm1_enable", MODE="0664", GROUP="fanito"
+
+# 部分机型（如 hp-wmi）有第二路 pwm，和 pwm1 共用 pwm1_enable。需要时把下面一行取消注释：
+# SUBSYSTEM=="hwmon", ACTION=="add|change", KERNEL=="pwm2", MODE="0664", GROUP="fanito"
