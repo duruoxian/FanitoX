@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Fanito.Core;
 
 namespace Fanito.UI;
@@ -17,8 +18,13 @@ public partial class SettingsWindow : Window
     private static readonly int[] Intervals = { 300, 500, 1000, 2000, 5000 };
     private readonly Settings _settings;
     private readonly Dictionary<string, AlertRowUi> _alertRows = new();
+    private readonly DispatcherTimer _saveTimer;
     private string _preset = "Balanced";
     private bool _ready;
+    private bool _savePending;
+    private bool _saveErrorShown;
+    private Fanito.Core.ThemeMode _appliedTheme;
+    private int _appliedInterval;
 
     public SettingsWindow(int initialTab = 0)
     {
@@ -27,8 +33,18 @@ public partial class SettingsWindow : Window
         _settings = App.Current.Settings;
         CurveEditor.AccentBrush = ThemeManager.Get<Brush>("Accent");
         CurveEditor.PointsChanged += OnCurveEdited;
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _saveTimer.Tick += (_, _) =>
+        {
+            _saveTimer.Stop();
+            FlushSave();
+        };
+        // The last edit inside the debounce window must still reach the disk when the window closes.
+        Closed += (_, _) => FlushSave();
         BuildAlertRows();
         Load();
+        _appliedTheme = _settings.Theme;
+        _appliedInterval = _settings.RefreshIntervalMs;
         _ready = true;
     }
 
@@ -97,13 +113,13 @@ public partial class SettingsWindow : Window
             return;
         // Dragging mutates the points in place; adding/removing replaces the list, so write it back.
         _settings.Curves[_preset].Points = CurveEditor.Points.ToList();
-        _settings.Save(Settings.DefaultPath);
+        RequestSave();
     }
 
     private void OnResetCurve(object sender, RoutedEventArgs e)
     {
         _settings.Curves[_preset] = FanCurve.Default(_preset);
-        _settings.Save(Settings.DefaultPath);
+        RequestSave();
         ShowPreset(_preset);
     }
 
@@ -115,7 +131,8 @@ public partial class SettingsWindow : Window
         if (!AutoStart.Set(enable))
         {
             AutoStartBox.IsChecked = AutoStart.IsEnabled();
-            MessageBox.Show(this, "没有设置成功。登录时启动需要创建一个计划任务，请用管理员身份运行 Fanito 后再打开这个开关。", "Fanito", MessageBoxButton.OK, MessageBoxImage.Information);
+            string reason = AutoStart.LastFailure ?? "登录时启动需要创建一个计划任务。";
+            MessageBox.Show(this, "没有设置成功：" + reason + " 请用管理员身份运行 Fanito 后再打开这个开关。", "Fanito", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -143,14 +160,55 @@ public partial class SettingsWindow : Window
         _settings.AlertSound = SoundBox.IsChecked == true;
         _settings.AlertRepeat = RepeatBox.IsChecked == true;
 
-        _settings.Save(Settings.DefaultPath);
-        ThemeManager.Apply(_settings.Theme);
-        App.Current.Monitor.Restart(_settings.RefreshIntervalMs);
+        // A settings tick used to rebuild the theme resources and restart the timer on every keystroke.
+        if (_settings.Theme != _appliedTheme)
+        {
+            _appliedTheme = _settings.Theme;
+            ThemeManager.Apply(_settings.Theme);
+        }
+
+        if (_settings.RefreshIntervalMs != _appliedInterval)
+        {
+            _appliedInterval = _settings.RefreshIntervalMs;
+            App.Current.Monitor.Restart(_settings.RefreshIntervalMs);
+        }
+
+        RequestSave();
+    }
+
+    /// <summary>Edits are debounced: dragging a curve fires dozens of changes a second.</summary>
+    private void RequestSave()
+    {
+        _savePending = true;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    /// <summary>Writes immediately and tells the user when it failed instead of silently dropping the edit.</summary>
+    private void FlushSave()
+    {
+        if (!_savePending)
+            return;
+
+        _savePending = false;
+        _saveTimer.Stop();
+        if (_settings.Save(App.Current.SettingsPath))
+        {
+            _saveErrorShown = false;
+            return;
+        }
+
+        if (!_saveErrorShown && IsVisible)
+        {
+            _saveErrorShown = true;
+            MessageBox.Show(this, "设置没有保存成功，可能是磁盘空间不足或没有写入权限。详细信息见日志文件。", "Fanito", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void OnDone(object sender, RoutedEventArgs e)
     {
         Apply();
+        FlushSave();
         Close();
     }
 

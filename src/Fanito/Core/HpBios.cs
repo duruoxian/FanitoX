@@ -20,7 +20,6 @@ public sealed class HpBios : IDisposable
     private static readonly byte[] Zero4 = { 0, 0, 0, 0 };
 
     private const uint CmdFanCount = 0x10;
-    private const uint CmdMaxFanGet = 0x26;
     private const uint CmdMaxFanSet = 0x27;
     private const uint CmdSystemData = 0x28;
     private const uint CmdFanSpeed = 0x2D;
@@ -69,9 +68,6 @@ public sealed class HpBios : IDisposable
     public static bool IsHpBoard => BoardVendor.Contains("HP", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsWritableBoard => WritableBoards.Contains(BoardProduct);
-
-    /// <summary>True once the mailbox answered a read.</summary>
-    public bool IsAvailable => Instance() is not null;
 
     private ManagementObject? Instance()
     {
@@ -186,19 +182,6 @@ public sealed class HpBios : IDisposable
         return data is { Length: > 4 } && (data[4] & 0x01) != 0;
     }
 
-    public bool ReadMaxFan()
-    {
-        var data = Query(CmdMaxFanGet, Zero4, 4);
-        return data is { Length: >= 1 } && data[0] != 0;
-    }
-
-    public bool ReadChassisTemperature(out int celsius)
-    {
-        var data = Query(0x23, new byte[] { 1, 0, 0, 0 }, 4);
-        celsius = data is { Length: >= 1 } ? data[0] : 0;
-        return data is { Length: >= 1 };
-    }
-
     /// <summary>
     /// Writes both fan levels (0 = firmware automatic). Order matters and is taken from the kernel driver:
     /// 0x10 enters the user-defined fan state (the firmware drops back after 120 s), then max-fan off, then the levels.
@@ -220,16 +203,24 @@ public sealed class HpBios : IDisposable
     {
         lock (_sync)
         {
+            // Separate try blocks: one COM object throwing must not leave the other one alive until the GC.
             try
             {
                 _instance?.Dispose();
-                _inputClass?.Dispose();
             }
             catch
             {
             }
 
             _instance = null;
+            try
+            {
+                _inputClass?.Dispose();
+            }
+            catch
+            {
+            }
+
             _inputClass = null;
         }
     }

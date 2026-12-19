@@ -134,14 +134,25 @@ public static class ExternalFanManagerProbe
         }
     }
 
+    /// <summary>
+    /// 只读 cmdline 的前 8KB。Linux 允许单个进程把 cmdline 堆到 2MB（SC_ARG_MAX），
+    /// 每 10 秒对每个 pid 无上限读一次，任何人都能用一批超长 argv 的进程把界面拖住。
+    /// 进程名/可执行路径都在开头，截断不影响匹配。
+    /// </summary>
     private static string? ReadCommandLine(string path)
     {
+        const int MaxBytes = 8 * 1024;
+
         try
         {
-            var bytes = File.ReadAllBytes(path);
-            if (bytes.Length == 0)
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
+            var bytes = new byte[MaxBytes];
+            int read = stream.Read(bytes, 0, bytes.Length);
+            if (read <= 0)
                 return null;
-            var text = System.Text.Encoding.UTF8.GetString(bytes).TrimEnd('\0');
+
+            var text = System.Text.Encoding.UTF8.GetString(bytes, 0, read).TrimEnd('\0');
             return text.Length == 0 ? null : text;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)

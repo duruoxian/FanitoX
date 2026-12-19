@@ -29,6 +29,8 @@ public sealed class LhmFanControl : IFanControl
     }
 
     public string Id { get; }
+    /// <summary>The sensor's control object; lets the owner detect a replaced sensor without rebuilding all controls.</summary>
+    internal IControl Control => _control;
     public float MinPercent => _control.MinSoftwareValue;
     public float MaxPercent => Math.Max(_control.MinSoftwareValue, _control.MaxSoftwareValue);
 
@@ -81,6 +83,9 @@ public sealed class HpFanHub : IDisposable
     private int _seenMaxCpu, _seenMaxGpu, _prevCpu = -1, _prevGpu = -1;
     private DateTime _lastWrite = DateTime.MinValue;
     private Timer? _pending;
+    private byte[]? _lastSpeeds;
+    private string? _readError;
+    private string? _writeError;
 
     public HpFanHub()
     {
@@ -90,7 +95,8 @@ public sealed class HpFanHub : IDisposable
 
     public IFanControl Cpu { get; }
     public IFanControl Gpu { get; }
-    public string? Error => _bios.LastError;
+    /// <summary>Last read or write failure of the mailbox; cleared only when the matching call succeeds again.</summary>
+    public string? Error => _writeError ?? _readError;
     public FanTable? Table { get; private set; }
     public bool SoftwareFanControl => _softwareFanControl;
 
@@ -123,17 +129,51 @@ public sealed class HpFanHub : IDisposable
         return _alive;
     }
 
-    /// <summary>Adds the two fans with their current speeds. Read-only, no side effects.</summary>
-    public void ReadFans(List<FanInfo> fans, bool writable)
+    /// <summary>
+    /// Adds the two fans with their current speeds. A failed read keeps the last known speeds in the list
+    /// (and reports the failure through <see cref="Error"/>) instead of making both fan rows disappear.
+    /// </summary>
+    public bool ReadFans(List<FanInfo> fans, bool writable)
     {
-        var speeds = _bios.ReadFanSpeeds();
-        if (speeds is null)
-            return;
-        Verify(speeds);
+        byte[]? speeds = _bios.ReadFanSpeeds();
+        bool ok = speeds is not null;
+        if (speeds is not null)
+        {
+            _lastSpeeds = speeds;
+            Verify(speeds);
+            _readError = null;
+        }
+        else
+        {
+            _readError = "读不到风扇转速：" + (_bios.LastError ?? "BIOS 信箱没有响应");
+            speeds = _lastSpeeds;
+        }
+
+        if (speeds is not { Length: >= 2 })
+            return false;
+
         bool controllable = _softwareFanControl && writable;
         float minRpm = _minLevel * 100f, maxRpm = _maxLevel * 100f;
         fans.Add(new FanInfo(Cpu.Id, "CPU 风扇", speeds[0] * 100f, minRpm, maxRpm, null, controllable));
         fans.Add(new FanInfo(Gpu.Id, "GPU 风扇", speeds[1] * 100f, minRpm, maxRpm, null, controllable));
+        return ok;
+    }
+
+    /// <summary>
+    /// Re-reads the firmware's "software fan control" bit. The first read after boot can fail while the
+    /// mailbox is still waking up; without this the session would stay read-only.
+    /// </summary>
+    public void RefreshSoftwareFanControl()
+    {
+        lock (_sync)
+        {
+            if (_softwareFanControl || !_alive)
+                return;
+            if (_bios.ReadSoftwareFanControl())
+            {
+                _softwareFanControl = true;
+            }
+        }
     }
 
     /// <summary>
@@ -162,16 +202,22 @@ public sealed class HpFanHub : IDisposable
             _prevCpu = cpu;
             _prevGpu = gpu;
 
-            bool lostCpu = _writtenCpu > 0 && cpu < _writtenCpu * 100 - OffTargetRpm && (cpuFalling || cpu < _seenMaxCpu * 0.9);
-            bool lostGpu = _writtenGpu > 0 && gpu < _writtenGpu * 100 - OffTargetRpm && (gpuFalling || gpu < _seenMaxGpu * 0.9);
+            // The tolerance follows the level we asked for: at the 18 % floor (-600 rpm) the old fixed
+            // 600 rpm window already covered a fifth of the range and misread slow fans as lost.
+            int cpuTarget = _writtenCpu * 100, gpuTarget = _writtenGpu * 100;
+            int cpuLimit = Math.Max(FallingRpm, cpuTarget / 4), gpuLimit = Math.Max(FallingRpm, gpuTarget / 4);
+            bool lostCpu = _writtenCpu > 0 && cpu < cpuTarget - cpuLimit && (cpuFalling || cpu < _seenMaxCpu * 0.9);
+            bool lostGpu = _writtenGpu > 0 && gpu < gpuTarget - gpuLimit && (gpuFalling || gpu < _seenMaxGpu * 0.9);
             _offTargetReads = lostCpu || lostGpu ? _offTargetReads + 1 : 0;
             if (_offTargetReads < 3)
                 return;
 
-            App.Log($"fans below target (cpu {speeds[0] * 100} vs {_writtenCpu * 100}, gpu {(speeds.Length > 1 ? speeds[1] * 100 : 0)} vs {_writtenGpu * 100}); re-entering user-defined state");
+            App.Log($"fans below target (cpu {cpu} vs {cpuTarget}, gpu {gpu} vs {gpuTarget}); re-entering user-defined state");
             _offTargetReads = 0;
             _active = false;
-            Flush(force: true);
+            // Never write the mailbox from inside a sensor read: that would stall the poll thread for three
+            // WMI round trips. Hand the re-entry to the hub's own timer instead.
+            ScheduleReenter();
         }
     }
 
@@ -223,22 +269,58 @@ public sealed class HpFanHub : IDisposable
         _pending?.Dispose();
         _pending = null;
         bool bothAuto = _desiredCpu == 0 && _desiredGpu == 0;
-        bool ok = !_active || bothAuto
-            ? _bios.WriteLevels(_desiredCpu, _desiredGpu)
-            : changed
-                ? _bios.WriteFanLevels(_desiredCpu, _desiredGpu)
-                : _bios.MaintainLevels(_desiredCpu, _desiredGpu);
-        if (ok)
+        bool applied = Write(bothAuto, changed);
+        if (applied)
         {
             _writtenCpu = _desiredCpu;
             _writtenGpu = _desiredGpu;
             _lastWrite = DateTime.Now;
             _active = !bothAuto;
+            _writeError = null;
         }
         else
         {
-            App.Log("hp fan write failed: " + _bios.LastError);
+            _writeError = "风扇档位写入失败：" + (_bios.LastError ?? "BIOS 信箱没有响应");
         }
+    }
+
+    /// <summary>Writes the levels with a small, bounded number of retries; a mailbox write can fail transiently.</summary>
+    private bool Write(bool bothAuto, bool changed)
+    {
+        // The full sequence (0x10 + max-fan off + levels) is only used to enter the state, and repeating it
+        // too often makes the firmware drop that state, so it gets a single retry.
+        int attempts = !_active || bothAuto ? 2 : 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            bool ok = !_active || bothAuto
+                ? _bios.WriteLevels(_desiredCpu, _desiredGpu)
+                : changed
+                    ? _bios.WriteFanLevels(_desiredCpu, _desiredGpu)
+                    : _bios.MaintainLevels(_desiredCpu, _desiredGpu);
+            if (ok)
+                return true;
+            if (attempt >= attempts)
+            {
+                App.Log("hp fan write failed: " + _bios.LastError);
+                return false;
+            }
+
+            Thread.Sleep(150);
+        }
+    }
+
+    /// <summary>Runs a re-entry on the hub's timer, off the sensor-read thread.</summary>
+    private void ScheduleReenter()
+    {
+        _pending?.Dispose();
+        _pending = new Timer(_ =>
+        {
+            lock (_sync)
+            {
+                if (_alive)
+                    Flush(force: true);
+            }
+        }, null, TimeSpan.FromMilliseconds(250), Timeout.InfiniteTimeSpan);
     }
 
     public void Dispose()
@@ -263,7 +345,9 @@ public sealed class HpFanHub : IDisposable
         }
 
         public string Id => _cpu ? "hp:cpu" : "hp:gpu";
-        public float MinPercent => 100f * FloorLevel / Math.Max(1, _hub._maxLevel);
+        // A firmware table whose MaxLevel is below FloorLevel would otherwise give min > max and make
+        // Math.Clamp throw for every write.
+        public float MinPercent => Math.Min(100f, 100f * FloorLevel / Math.Max(1, _hub._maxLevel));
         public float MaxPercent => 100f;
 
         public void Set(float percent) => _hub.Request(_cpu, percent);

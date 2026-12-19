@@ -22,6 +22,9 @@ public sealed class SettingsContext
 
     public required ISensorSource Sensors { get; init; }
 
+    /// <summary>历史窗口与落盘；面板的曲线从这里取 30/10/60 分钟数据。</summary>
+    public required IHistoryStore History { get; init; }
+
     /// <summary>设置、日志、socket 的落盘位置；只读，界面不自己拼路径。</summary>
     public required AppPaths Paths { get; init; }
 

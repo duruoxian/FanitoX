@@ -42,6 +42,9 @@ public sealed class AlertMonitor : IDisposable
     /// <summary>最近一次评估出的提醒文案，供设置页显示「上一次提醒」。</summary>
     public string? LastMessage { get; private set; }
 
+    /// <summary>最近一次采集/评估失败的原因；成功时为 null。</summary>
+    public string? LastError { get; private set; }
+
     public void Start()
     {
         if (_disposed)
@@ -49,7 +52,23 @@ public sealed class AlertMonitor : IDisposable
         _timer ??= new Timer(_ => TickAsync(), null, TimeSpan.Zero, PollInterval);
     }
 
-    public void Stop() => _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    /// <summary>停止并释放定时器；之后可以再次 Start（会新建一个）。</summary>
+    public void Stop()
+    {
+        var timer = Interlocked.Exchange(ref _timer, null);
+        if (timer is null)
+            return;
+
+        try
+        {
+            timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        timer.Dispose();
+    }
 
     /// <summary>立即重新读一次设置（设置页保存后调用，避免等到下次刷新）。</summary>
     public void ReloadSettings()
@@ -88,13 +107,15 @@ public sealed class AlertMonitor : IDisposable
             ReloadIfStale();
             var snapshot = await _sensors.ReadAsync().ConfigureAwait(false);
             Observe(snapshot);
+            LastError = null;
         }
         catch (OperationCanceledException)
         {
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        catch (Exception e)
         {
-            // 采集失败不影响提醒本身：下一轮再试。
+            // async void 里漏出去的异常会直接终结进程；提醒失败只记下原因，下一轮再试。
+            LastError = e.Message;
         }
         finally
         {
@@ -104,10 +125,11 @@ public sealed class AlertMonitor : IDisposable
 
     private void ReloadIfStale()
     {
-        if (DateTime.Now - _settingsLoadedAt < SettingsFreshness)
-            return;
         lock (_gate)
         {
+            if (DateTime.Now - _settingsLoadedAt < SettingsFreshness)
+                return;
+
             _settings = _store.Load();
             _settingsLoadedAt = DateTime.Now;
         }
@@ -115,36 +137,43 @@ public sealed class AlertMonitor : IDisposable
 
     private void Check(string id, AlertRule rule, float? value, string title, Func<float, string> format)
     {
-        if (!rule.Enabled || value is not float v || float.IsNaN(v))
+        string? body = null;
+
+        // 定时器线程（TickAsync）与 UI 线程（Observe）都会进来：状态字典统一在 _gate 下改。
+        lock (_gate)
         {
-            _since.Remove(id);
-            _lastNotified.Remove(id);
-            return;
+            if (!rule.Enabled || value is not float v || float.IsNaN(v))
+            {
+                _since.Remove(id);
+                _lastNotified.Remove(id);
+                return;
+            }
+
+            var now = DateTime.Now;
+            if (v < rule.Limit)
+            {
+                _since.Remove(id);
+                _lastNotified.Remove(id);
+                return;
+            }
+
+            if (!_since.TryGetValue(id, out var since))
+            {
+                _since[id] = now;
+                return;
+            }
+
+            if ((now - since).TotalSeconds < SustainSeconds)
+                return;
+            if (!_settings.AlertRepeat && _lastNotified.ContainsKey(id))
+                return;
+            if (_lastNotified.TryGetValue(id, out var last) && now - last < RepeatWindow)
+                return;
+
+            _lastNotified[id] = now;
+            body = $"已达 {format(v)}，上限 {format(rule.Limit)}，已持续 30 秒以上";
         }
 
-        var now = DateTime.Now;
-        if (v < rule.Limit)
-        {
-            _since.Remove(id);
-            _lastNotified.Remove(id);
-            return;
-        }
-
-        if (!_since.TryGetValue(id, out var since))
-        {
-            _since[id] = now;
-            return;
-        }
-
-        if ((now - since).TotalSeconds < SustainSeconds)
-            return;
-        if (!_settings.AlertRepeat && _lastNotified.ContainsKey(id))
-            return;
-        if (_lastNotified.TryGetValue(id, out var last) && now - last < RepeatWindow)
-            return;
-
-        _lastNotified[id] = now;
-        var body = $"已达 {format(v)}，上限 {format(rule.Limit)}，已持续 30 秒以上";
         LastMessage = $"{title} {body}";
         _ = _notifier.NotifyAsync($"Fanito 提醒：{title}", body, urgent: true);
     }
@@ -154,7 +183,6 @@ public sealed class AlertMonitor : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        _timer?.Dispose();
-        _timer = null;
+        Stop();
     }
 }

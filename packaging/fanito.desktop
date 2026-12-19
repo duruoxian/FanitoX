@@ -9,4 +9,4 @@ Icon=fanito
 Terminal=false
 Categories=Utility;System;
 StartupNotify=false
-Keywords=fan;fanito;temperature;hwmon;monitor;
+Keywords=fan;fanito;temperature;hwmon;monitor

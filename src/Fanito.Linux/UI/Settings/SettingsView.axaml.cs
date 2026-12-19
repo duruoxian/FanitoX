@@ -35,6 +35,7 @@ public partial class SettingsView : UserControl
     private DispatcherTimer? _saveTimer;
     private bool _suppress;
     private bool _yieldedByDetection;
+    private bool _scanning;
 
     public SettingsView()
     {
@@ -54,12 +55,17 @@ public partial class SettingsView : UserControl
         _arbitration = new FanArbitration(context.Fans, context.Settings);
         _settings = context.Settings.Load();
 
+        // 设置文件损坏时不再静默：原文件已改名为 *.corrupt-*，这里把原因显示出来。
+        if (context.Settings.LastError is { } loadError)
+            SetStatus(loadError, error: true);
+
         _suppress = true;
         try
         {
             AutoStartSwitch.IsChecked = SafeAutoStartEnabled();
             FanControlSwitch.IsChecked = SafeIsManual();
             YieldCheckBox.IsChecked = _settings.PauseWhenOmenHubRuns;
+            HwmonPathInput.Text = _settings.HwmonPath ?? "";
             AlertSwitch.IsChecked = _settings.CpuTemperature.Enabled;
             ThresholdInput.Value = ClampThreshold(_settings.CpuTemperature.Limit);
             SyncIntervalSelection();
@@ -260,6 +266,17 @@ public partial class SettingsView : UserControl
         await UpdateFanStatusAsync();
     }
 
+    /// <summary>hwmon 路径保存到 AppSettings.HwmonPath；LinuxFanController 在下次启动时按它探测。</summary>
+    private void OnHwmonPathChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_suppress || _context is null)
+            return;
+
+        var text = HwmonPathInput.Text?.Trim();
+        _settings.HwmonPath = string.IsNullOrEmpty(text) ? null : text;
+        SaveSoon();
+    }
+
     private void OnYieldChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppress || _context is null)
@@ -306,7 +323,7 @@ public partial class SettingsView : UserControl
         if (_context is null)
             return;
 
-        RefreshArbitration();
+        await RefreshArbitrationAsync();
 
         if (_external is null)
         {
@@ -321,15 +338,28 @@ public partial class SettingsView : UserControl
         await YieldIfNeededAsync();
     }
 
-    private void RefreshArbitration()
+    private void RefreshArbitration() => _ = RefreshArbitrationAsync();
+
+    /// <summary>/proc 扫描放到线程池：cmdline 是每个 pid 一条，不该在定时器里同步读。</summary>
+    private async Task RefreshArbitrationAsync()
     {
-        if (_arbitration is null)
+        var arbitration = _arbitration;
+        if (arbitration is null || _scanning)
             return;
 
-        _external = _arbitration.Scan();
-        ArbitrationText.Text = _external is null
-            ? "没有检测到其它风扇管理程序。"
-            : $"检测到 {_external.Name}（PID {_external.ProcessId}）可能在管风扇。";
+        _scanning = true;
+        try
+        {
+            var external = await Task.Run(() => arbitration.Scan()).ConfigureAwait(true);
+            _external = external;
+            ArbitrationText.Text = external is null
+                ? "没有检测到其它风扇管理程序。"
+                : $"检测到 {external.Name}（PID {external.ProcessId}）可能在管风扇。";
+        }
+        finally
+        {
+            _scanning = false;
+        }
     }
 
     private async Task UpdateFanStatusAsync()
@@ -467,6 +497,12 @@ public partial class SettingsView : UserControl
 
     private void OnExit(object? sender, RoutedEventArgs e)
     {
+        if (Application.Current is App app)
+        {
+            app.RequestExit();
+            return;
+        }
+
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.Shutdown();
@@ -506,9 +542,15 @@ public partial class SettingsView : UserControl
 
         try
         {
-            _context.Settings.Save(_settings);
-            if (message is not null)
-                SetStatus(message);
+            if (_context.Settings.TrySave(_settings, out string? error))
+            {
+                if (message is not null)
+                    SetStatus(message);
+            }
+            else
+            {
+                SetStatus("保存设置失败：" + (error ?? _context.Settings.LastError ?? "未知原因"), error: true);
+            }
         }
         catch (Exception ex) when (IsRecoverable(ex))
         {

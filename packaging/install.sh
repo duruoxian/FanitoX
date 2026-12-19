@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Fanito Linux 安装脚本（Version 0.2.0）
+# Fanito Linux 安装脚本
 #
 # 做的事：
 #   1. 把发布目录整体复制到 ~/.local/opt/fanito
 #   2. 建 ~/.local/bin/fanito 软链
 #   3. 装 fanito.desktop 到 ~/.local/share/applications
 #   4. 装图标到 ~/.local/share/icons/hicolor/512x512/apps/fanito.png
-#   5. 可选（--with-udev）：用 sudo 装 /etc/udev/rules.d/99-fanito.rules，建 fanito 组并把当前用户加进去
+#   5. 可选（--with-udev）：用 sudo 装 /etc/udev/rules.d/99-fanito.rules，建 fanito 组并把发起安装的用户加进去
 #
 # 用法：
 #   ./install.sh                          # 在解包目录里跑：默认用脚本同级目录当发布源
-#   ./install.sh --src ~/下载/Fanito-0.2.0-linux-x64
-#   ./install.sh Fanito-0.2.0-linux-x64.tar.gz
+#   ./install.sh --src ~/下载/Fanito-<版本>-linux-x64
+#   ./install.sh Fanito-<版本>-linux-x64.tar.gz
 #   ./install.sh --with-udev              # 额外装 udev 规则（要 sudo）
 #   ./install.sh --uninstall              # 全清（程序、软链、桌面项、图标、udev 规则）
 #
+# 版本号不写死：安装时从发布目录的 fanito.deps.json 读，和构建产物同源。
 # 可重复执行：每次都是「删旧目录再复制」，软链和桌面项直接覆盖。
 # 前缀可用环境变量覆盖：FANITO_PREFIX=/usr/local ./install.sh（默认 $HOME/.local）
 
@@ -22,7 +23,7 @@ set -eu
 
 APP_NAME="fanito"
 APP_TITLE="Fanito"
-VERSION="0.2.0"
+VERSION=""
 PREFIX="${FANITO_PREFIX:-$HOME/.local}"
 
 OPT_DIR="$PREFIX/opt/fanito"
@@ -41,9 +42,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAYLOAD=""
 EXTRACT_DIR=""
 SRC_ARG=""
+SRC_GIVEN=0
 WITH_UDEV=0
 DO_UNINSTALL=0
-TARGET_USER="$(id -un 2>/dev/null || echo "$USER")"
+# 用 sudo 跑时 $USER 会变成 root，发起安装的用户在 SUDO_USER 里
+TARGET_USER="${SUDO_USER:-$(id -un 2>/dev/null || printf '%s' "${USER:-}")}"
 
 say()  { printf '[fanito] %s\n' "$*"; }
 die()  { printf '[fanito] 错误：%s\n' "$*" >&2; exit 1; }
@@ -89,6 +92,46 @@ run_root() {
     fi
 }
 
+# 从发布目录的 deps.json 读版本（"fanito/<版本>": {...}），读不到返回 1，由调用方兜底
+detect_version() {
+    local dir="$1" deps="$1/$APP_NAME.deps.json" v
+    [ -f "$deps" ] || return 1
+    v="$(sed -n 's/.*"fanito\/\([0-9][0-9A-Za-z.+-]*\)".*/\1/p' "$deps" | head -n 1)"
+    [ -n "$v" ] || return 1
+    printf '%s\n' "$v"
+}
+
+# 可选校验：同名 .sha256 文件或 FANITO_TARBALL_SHA256 环境变量存在时核对，对不上直接失败
+verify_checksum() {
+    local tarball="$1" expected="" actual=""
+    if [ -n "${FANITO_TARBALL_SHA256:-}" ]; then
+        expected="${FANITO_TARBALL_SHA256%% *}"
+    elif [ -f "$tarball.sha256" ]; then
+        expected="$(cut -d' ' -f1 < "$tarball.sha256")"
+    fi
+    [ -n "$expected" ] || return 0
+    command -v sha256sum >/dev/null 2>&1 || die "需要 sha256sum 校验 $tarball 的校验和"
+    actual="$(sha256sum "$tarball" | cut -d' ' -f1)"
+    [ "$expected" = "$actual" ] || die "校验和不匹配：期望 $expected，实际 $actual"
+    say "校验和一致：$actual"
+}
+
+# 解包后检查符号链接有没有指向解包目录之外；绝对路径或带 .. 的链接一律拒绝
+reject_unsafe_links() {
+    local dir="$1" link target
+    while IFS= read -r link; do
+        [ -n "$link" ] || continue
+        target="$(readlink "$link" 2>/dev/null || true)"
+        [ -n "$target" ] || continue
+        case "$target" in
+            /*) die "发布包里的 $link 指向绝对路径 $target，拒绝安装" ;;
+            *..*) die "发布包里的 $link 指向 $target，含 .. 路径，拒绝安装" ;;
+        esac
+    done <<EOF
+$(find "$dir" -type l 2>/dev/null)
+EOF
+}
+
 # 在若干候选目录里找发布资源（兼容仓库布局 packaging/xxx 与发布包布局 ./packaging/xxx）
 find_asset() {
     local rel="$1" d
@@ -98,6 +141,19 @@ find_asset() {
         [ -n "$d" ] || continue
         if [ -f "$d/$rel" ]; then
             printf '%s\n' "$d/$rel"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# --with-udev 只认脚本自己所在目录里的规则：发布包里规则和安装脚本同级，
+# 从 tar 载荷里带进来的 99-fanito.rules 不装（规则里的 RUN+= 会以 root 执行）
+find_trusted_rules() {
+    local d
+    for d in "$SCRIPT_DIR/packaging/udev" "$SCRIPT_DIR/udev" "$SCRIPT_DIR"; do
+        if [ -f "$d/99-fanito.rules" ]; then
+            printf '%s\n' "$d/99-fanito.rules"
             return 0
         fi
     done
@@ -115,9 +171,19 @@ resolve_payload() {
         case "$SRC_ARG" in
             *.tar.gz|*.tgz)
                 EXTRACT_DIR="$(mktemp -d)"
+                verify_checksum "$SRC_ARG"
                 say "解包 $SRC_ARG -> $EXTRACT_DIR"
-                tar -xzf "$SRC_ARG" -C "$EXTRACT_DIR"
+                tar -xzf "$SRC_ARG" -C "$EXTRACT_DIR" --no-same-owner
+                reject_unsafe_links "$EXTRACT_DIR"
                 PAYLOAD="$EXTRACT_DIR"
+                # 包内带顶层目录时（Fanito-<版本>-linux-x64/）往下走一层
+                if [ ! -f "$PAYLOAD/$APP_NAME" ]; then
+                    local inner
+                    inner="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+                    if [ -n "$inner" ] && [ -f "$inner/$APP_NAME" ]; then
+                        PAYLOAD="$inner"
+                    fi
+                fi
                 ;;
             *)
                 die "只接受目录或 .tar.gz/.tgz：$SRC_ARG"
@@ -141,6 +207,9 @@ install_app() {
     resolve_payload
     [ -f "$PAYLOAD/$APP_NAME" ] || die "$PAYLOAD 里没有 $APP_NAME，不像 Fanito 的发布目录"
 
+    VERSION="$(detect_version "$PAYLOAD" || true)"
+    [ -n "$VERSION" ] || VERSION="unknown"
+
     say "安装 $APP_TITLE $VERSION 到 $OPT_DIR"
     # 从已安装目录自己重装时不要把自己的源删掉
     if [ "$PAYLOAD" != "$OPT_DIR" ]; then
@@ -152,7 +221,12 @@ install_app() {
         mkdir -p "$OPT_DIR"
         say "源就是安装目录，跳过复制，只修补入口"
     fi
-    chmod +x "$OPT_DIR/$APP_NAME"
+    # 目标若是符号链接就跳过 chmod，免得改到链接指向的无关文件
+    if [ -L "$OPT_DIR/$APP_NAME" ]; then
+        say "注意：$OPT_DIR/$APP_NAME 是符号链接，跳过 chmod"
+    else
+        chmod +x "$OPT_DIR/$APP_NAME"
+    fi
 
     say "创建启动软链 $BIN_LINK"
     mkdir -p "$BIN_DIR"
@@ -172,19 +246,44 @@ install_app() {
     say "桌面菜单里搜 \"$APP_TITLE\" 也能启动（该目录不在 PATH 时可加进 ~/.bashrc）"
 }
 
+# 按 Desktop Entry 规范拼 Exec 字段：整体加双引号，内部 " ` $ \ 前加反斜杠，% 写成 %%
+exec_field() {
+    printf '%s' "$1" \
+        | sed -e 's/[\\"`$]/\\&/g' -e 's/%/%%/g' -e 's/^/"/' -e 's/$/"/'
+}
+
+# 往目标路径写文件：先删（只删链接本身），再写，避免顺着已有符号链接写穿到别处
+put_file() {
+    local src="$1" dst="$2" mode="$3"
+    rm -f "$dst"
+    cp "$src" "$dst"
+    if [ -L "$dst" ]; then
+        say "注意：$dst 是符号链接，跳过 chmod"
+    else
+        chmod "$mode" "$dst"
+    fi
+}
+
 install_desktop() {
     say "安装桌面入口 $DESKTOP_FILE"
     mkdir -p "$APPLICATIONS_DIR"
 
-    local template tmp
+    local template tmp line prefix_src exec_value
     template="$(find_asset fanito.desktop || true)"
     tmp="$(mktemp)"
+    exec_value="$(exec_field "$BIN_LINK")"
+    prefix_src='~/.local'
 
     if [ -n "$template" ]; then
-        # .desktop 规范不做 ~ 展开，装的时候把模板里的 ~/.local 换成真实前缀
-        sed -e "s|Exec=~/.local/bin/fanito|Exec=$BIN_LINK|" \
-            -e "s|~/.local|$PREFIX|g" \
-            "$template" > "$tmp"
+        # .desktop 规范不做 ~ 展开，装的时候把模板里的 ~/.local 换成真实前缀；
+        # 顺便去掉 Windows 检出可能带来的行尾 \r。
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            case "$line" in
+                Exec=*) printf 'Exec=%s\n' "$exec_value" ;;
+                *) printf '%s\n' "${line/"$prefix_src"/"$PREFIX"}" ;;
+            esac
+        done < "$template" > "$tmp"
     else
         say "发布包里没有 fanito.desktop，用内置模板生成"
         cat > "$tmp" <<EOF
@@ -192,7 +291,7 @@ install_desktop() {
 Type=Application
 Name=$APP_TITLE
 Comment=Fanito 风扇与温度监控面板
-Exec=$BIN_LINK
+Exec=$exec_value
 Icon=$ICON_NAME
 Terminal=false
 Categories=Utility;System;
@@ -200,8 +299,7 @@ StartupNotify=false
 EOF
     fi
 
-    cp "$tmp" "$DESKTOP_FILE"
-    chmod 644 "$DESKTOP_FILE"
+    put_file "$tmp" "$DESKTOP_FILE" 644
     rm -f "$tmp"
 
     if command -v update-desktop-database >/dev/null 2>&1; then
@@ -218,8 +316,7 @@ install_icon() {
     fi
     say "安装图标 $ICON_FILE"
     mkdir -p "$ICON_DIR"
-    cp "$icon" "$ICON_FILE"
-    chmod 644 "$ICON_FILE"
+    put_file "$icon" "$ICON_FILE" 644
 
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         gtk-update-icon-cache -q -t -f "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
@@ -228,14 +325,16 @@ install_icon() {
 
 install_udev() {
     local rules
-    rules="$(find_asset 99-fanito.rules || true)"
+    rules="$(find_trusted_rules || true)"
     if [ -z "$rules" ]; then
-        say "没找到 99-fanito.rules，跳过 udev（仓库里应有 packaging/udev/99-fanito.rules）"
+        say "没找到 99-fanito.rules（应在安装脚本旁的 packaging/udev/），跳过 udev"
         return 0
     fi
 
     if [ "$(id -u)" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
-        say "没有 sudo，跳过 udev。需要时手动执行："
+        say "没有 sudo，跳过 udev。需要时手动执行（先建组、再把登录用户加进去，重新登录后生效）："
+        say "  sudo groupadd -f $UDEV_GROUP"
+        say "  sudo usermod -aG $UDEV_GROUP \$USER"
         say "  sudo install -D -m 644 $rules $UDEV_RULES_PATH"
         say "  sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hwmon"
         return 0
@@ -244,8 +343,10 @@ install_udev() {
     say "建系统组 $UDEV_GROUP（已存在则沿用）"
     run_root groupadd -f "$UDEV_GROUP" || say "建组失败，继续（规则里的 GROUP 需已存在）"
 
-    say "把 $TARGET_USER 加进 $UDEV_GROUP 组（重新登录后生效）"
-    if [ "$TARGET_USER" != "root" ]; then
+    if [ "$TARGET_USER" = "root" ]; then
+        say "以 root 直接运行，无法判断要加组的用户；如需要请手动：sudo usermod -aG $UDEV_GROUP <用户名>"
+    else
+        say "把 $TARGET_USER 加进 $UDEV_GROUP 组（重新登录后生效）"
         run_root usermod -aG "$UDEV_GROUP" "$TARGET_USER" || say "加组失败，继续"
     fi
 
@@ -257,7 +358,7 @@ install_udev() {
     say "重载 udev 规则"
     run_root udevadm control --reload-rules || true
     run_root udevadm trigger --subsystem-match=hwmon || true
-    say "udev 装好了：pwm1 / pwm1_enable 现在对 $UDEV_GROUP 组可写"
+    say "udev 装好了：pwm* 现在对 $UDEV_GROUP 组可写（重新登录后生效）"
 }
 
 uninstall_all() {
@@ -310,6 +411,16 @@ uninstall_all() {
         fi
     fi
 
+    # 收尾：只删自己建的空目录（非空会保留）
+    local d
+    for d in "$ICON_DIR" "$PREFIX/share/icons/hicolor/512x512" \
+             "$PREFIX/share/icons/hicolor" "$PREFIX/share/icons" \
+             "$APPLICATIONS_DIR" "$PREFIX/share" "$BIN_DIR" "$PREFIX/opt" "$PREFIX"; do
+        if [ -d "$d" ]; then
+            rmdir --ignore-fail-on-non-empty "$d" 2>/dev/null || true
+        fi
+    done
+
     say "卸载完成。用户配置（~/.config/fanito）原样保留，需要清可手动删"
 }
 
@@ -319,10 +430,12 @@ while [ $# -gt 0 ]; do
         --src)
             [ $# -ge 2 ] || die "--src 后面要跟目录或 tar.gz"
             SRC_ARG="$2"
+            SRC_GIVEN=1
             shift 2
             ;;
         --src=*)
             SRC_ARG="${1#*=}"
+            SRC_GIVEN=1
             shift
             ;;
         --with-udev)
@@ -343,10 +456,16 @@ while [ $# -gt 0 ]; do
         *)
             [ -z "$SRC_ARG" ] || die "只能给一个发布源路径"
             SRC_ARG="$1"
+            SRC_GIVEN=1
             shift
             ;;
     esac
 done
+
+# 显式给了 --src 但值为空：当成错误，不要静默回退到脚本同级目录
+if [ "$SRC_GIVEN" -eq 1 ] && [ -z "$SRC_ARG" ]; then
+    die "--src 的值不能为空"
+fi
 
 if [ "$DO_UNINSTALL" -eq 1 ]; then
     uninstall_all

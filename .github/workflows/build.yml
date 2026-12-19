@@ -1,6 +1,8 @@
 # Fanito 构建与发布流水线
 # 触发：push 到 main / linux-port（各编一遍两端产物）、push 标签 v*（发版）、手动 workflow_dispatch。
-# 产物：Fanito-0.2.1-linux-x64.tar.gz（Linux 自包含 + 安装脚本）、Fanito-0.2.1-win-x64.zip（Windows 自包含）。
+# 版本号从 csproj 的 <Version> 读，包名 / artifact 名 / Release 名 / 发版说明路径全部由变量拼，
+# 不再在流程里写死版本（发版前改 csproj 即可）。
+# 产物：Fanito-<版本>-linux-x64.tar.gz（Linux 自包含 + 安装脚本）、Fanito-<版本>-win-x64.zip（Windows 自包含）。
 name: build-and-release
 
 on:
@@ -12,9 +14,9 @@ on:
       - 'v*'
   workflow_dispatch:
 
-# 发版要把两个包传到 Release，需要仓库写权限。
+# 默认只读；只有 release job 单独申请仓库写权限。
 permissions:
-  contents: write
+  contents: read
 
 # 同一分支/标签重复推送时取消上一轮未跑完的构建，省 Actions 额度；标签构建不取消，避免发版中途被打断。
 concurrency:
@@ -33,46 +35,76 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 取源码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 安装 .NET SDK 10.0.x
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
+      - name: 读取版本号
+        run: |
+          set -eu
+          VERSION="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/Fanito.Linux/Fanito.Linux.csproj | head -n 1)"
+          [ -n "$VERSION" ] || { echo "::error::读不到 csproj 里的 <Version>"; exit 1; }
+          echo "版本：$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # 不生成 PDB，发布包里只留运行需要的文件。
       - name: 发布 Avalonia 版（linux-x64，自包含）
         run: >
           dotnet publish src/Fanito.Linux/Fanito.Linux.csproj
           -c Release -r linux-x64 --self-contained true
+          -p:DebugType=none -p:DebugSymbols=false
           -o dist/linux
 
-      # 发布目录里补上安装脚本与桌面资源，解包后直接 ./install.sh 就能装；
+      # 发布目录里补上安装脚本、桌面资源与许可证，解包后直接 ./install.sh 就能装；
       # 图标由另一个代理产出，缺失时只提示不中断构建（构建必须保持能绿）。
-      - name: 把安装脚本与桌面资源放进发布目录
+      - name: 把安装脚本、桌面资源与许可证放进发布目录
         run: |
           set -eu
           cp packaging/install.sh dist/linux/install.sh
           chmod +x dist/linux/install.sh
           mkdir -p dist/linux/packaging
           cp packaging/fanito.desktop dist/linux/packaging/
+          cp LICENSE NOTICE.md README.md dist/linux/
           if [ -f packaging/fanito-512.png ]; then
             cp packaging/fanito-512.png dist/linux/packaging/
           else
             echo "::warning::packaging/fanito-512.png 不存在，发布包内不含图标"
           fi
-          if [ -d packaging/udev ]; then
-            cp -r packaging/udev dist/linux/packaging/
-          fi
+          cp -r packaging/udev dist/linux/packaging/
           ls -l dist/linux
 
-      - name: 打 tar.gz（包内顶层就是程序目录）
-        run: tar -czf Fanito-0.2.1-linux-x64.tar.gz -C dist/linux .
+      - name: 打 tar.gz（单一顶层目录 Fanito-<版本>-linux-x64）
+        run: |
+          set -eu
+          stage="Fanito-${VERSION}-linux-x64"
+          rm -rf "dist/$stage"
+          mkdir -p "dist/$stage"
+          cp -a dist/linux/. "dist/$stage/"
+          tar -czf "$stage.tar.gz" -C dist "$stage"
+
+      - name: 校验 Linux 包
+        run: |
+          set -eu
+          stage="Fanito-${VERSION}-linux-x64"
+          tar tzf "$stage.tar.gz" > /tmp/tar-list.txt
+          for f in "$stage/fanito" "$stage/install.sh" "$stage/LICENSE" "$stage/NOTICE.md" "$stage/README.md" "$stage/packaging/udev/99-fanito.rules"; do
+            grep -qx "$f" /tmp/tar-list.txt || { echo "::error::包里缺少 $f"; exit 1; }
+          done
+          if grep -qi '\.pdb$' /tmp/tar-list.txt; then
+            echo "::error::发布包里带了 PDB"
+            exit 1
+          fi
+          tar tvzf "$stage.tar.gz" | grep -qE '^-rwx.* install\.sh$' \
+            || { echo "::error::install.sh 在包里没有可执行位"; exit 1; }
 
       - name: 上传 Linux 安装包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
-          name: Fanito-0.2.1-linux-x64
-          path: Fanito-0.2.1-linux-x64.tar.gz
+          name: Fanito-${{ env.VERSION }}-linux-x64
+          path: Fanito-${{ env.VERSION }}-linux-x64.tar.gz
           if-no-files-found: error
 
   # ---------------------------------------------------------------- Windows
@@ -81,28 +113,54 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: 取源码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 安装 .NET SDK 10.0.x
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
+      - name: 读取版本号
+        shell: pwsh
+        run: |
+          $project = [xml](Get-Content src\Fanito\Fanito.csproj -Raw)
+          $v = @($project.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1)[0].Version
+          if (-not $v) { throw "读不到 csproj 里的 <Version>" }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # 不生成 PDB，发布包里只留运行需要的文件。
       - name: 发布 WPF 版（win-x64，自包含）
         run: >
           dotnet publish src/Fanito/Fanito.csproj
           -c Release -r win-x64 --self-contained true
+          -p:DebugType=none -p:DebugSymbols=false
           -o dist/win
+
+      - name: 把许可证与说明放进发布目录
+        shell: pwsh
+        run: Copy-Item -Path LICENSE, NOTICE.md, README.md -Destination dist/win -Force
 
       - name: 打 zip
         shell: pwsh
-        run: Compress-Archive -Path dist/win/* -DestinationPath Fanito-0.2.1-win-x64.zip -Force
+        run: Compress-Archive -Path dist/win/* -DestinationPath "Fanito-$env:VERSION-win-x64.zip" -Force
+
+      - name: 校验 Windows 包
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("Fanito-$env:VERSION-win-x64.zip")
+          $names = $zip.Entries.FullName
+          $zip.Dispose()
+          foreach ($need in @('Fanito.exe', 'LICENSE', 'NOTICE.md', 'README.md')) {
+            if (-not ($names -contains $need)) { throw "包里缺少 $need" }
+          }
+          if ($names -match '\.pdb$') { throw "发布包里带了 PDB" }
 
       - name: 上传 Windows 安装包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
-          name: Fanito-0.2.1-win-x64
-          path: Fanito-0.2.1-win-x64.zip
+          name: Fanito-${{ env.VERSION }}-win-x64
+          path: Fanito-${{ env.VERSION }}-win-x64.zip
           if-no-files-found: error
 
   # ---------------------------------------------------------------- 发版
@@ -114,36 +172,54 @@ jobs:
     # 只在推 v* 标签时发版；分支推送只跑上面两个构建。
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: 取源码（发版说明正文是仓库里的文件）
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      # 发版说明由文档代理写在 artifacts/release-notes-0.2.1.md；缺文件就早点失败，别发一个空正文的 Release。
+      - name: 读取版本号
+        run: |
+          set -eu
+          VERSION="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/Fanito.Linux/Fanito.Linux.csproj | head -n 1)"
+          [ -n "$VERSION" ] || { echo "::error::读不到 csproj 里的 <Version>"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # 发版说明由文档代理写在 artifacts/release-notes-<版本>.md；缺文件就早点失败，别发一个空正文的 Release。
       - name: 检查发版说明
         run: |
-          test -f artifacts/release-notes-0.2.1.md \
-            || { echo "::error::缺少 artifacts/release-notes-0.2.1.md（该目录在 .gitignore 中，需 git add -f 提交）"; exit 1; }
+          test -f "artifacts/release-notes-${VERSION}.md" \
+            || { echo "::error::缺少 artifacts/release-notes-${VERSION}.md（该目录在 .gitignore 中，需 git add -f 提交）"; exit 1; }
 
       - name: 下载 Linux 安装包
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
-          name: Fanito-0.2.1-linux-x64
+          name: Fanito-${{ env.VERSION }}-linux-x64
           path: artifacts
 
       - name: 下载 Windows 安装包
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
-          name: Fanito-0.2.1-win-x64
+          name: Fanito-${{ env.VERSION }}-win-x64
           path: artifacts
 
+      - name: 生成校验和
+        run: |
+          set -eu
+          cd artifacts
+          sha256sum "Fanito-${VERSION}-linux-x64.tar.gz" "Fanito-${VERSION}-win-x64.zip" > SHA256SUMS
+          cat SHA256SUMS
+
+      # 0.2.1 起按正式版发布；只想给预览的版本把 prerelease 改成 true（或改成 workflow_dispatch 输入）。
       - name: 创建 Release 并附上两个包
         uses: softprops/action-gh-release@v2
         with:
-          name: Fanito 0.2.1
-          body_path: artifacts/release-notes-0.2.1.md
+          name: Fanito ${{ env.VERSION }}
+          body_path: artifacts/release-notes-${{ env.VERSION }}.md
           files: |
-            artifacts/Fanito-0.2.1-linux-x64.tar.gz
-            artifacts/Fanito-0.2.1-win-x64.zip
+            artifacts/Fanito-${{ env.VERSION }}-linux-x64.tar.gz
+            artifacts/Fanito-${{ env.VERSION }}-win-x64.zip
+            artifacts/SHA256SUMS
           prerelease: false
           draft: false
         env:

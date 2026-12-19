@@ -184,7 +184,16 @@ public sealed class HistoryChart : Control
 
         int n = Count;
         double plotW = Math.Max(1, w - RightGutter), plotH = Math.Max(1, h - TopPad);
-        double min = MinY, max = MaxY <= MinY ? MinY + 1 : MaxY;
+
+        // 单值曲线（例如温度恒定后把上下限收成同一个值）会让 (max-min) 变 0，
+        // 映射结果是 NaN/Infinity，Math.Clamp 拦不住 NaN。先把量程撑开成至少 1。
+        double min = MinY, max = MaxY;
+        if (!double.IsFinite(min))
+            min = 0;
+        if (!double.IsFinite(max))
+            max = min + 1;
+        if (max <= min)
+            max = min + 1;
 
         // 短图（风扇条）只放得下上下两条线：中间再塞刻度会和曲线糊在一起。
         bool shortChart = h < 90;

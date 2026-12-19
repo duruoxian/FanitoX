@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml;
 using Fanito.Core;
 using Fanito.Platform;
 using Fanito.UI.Chrome;
+using Fanito.UI.Settings;
 
 namespace Fanito;
 
@@ -15,6 +16,12 @@ public partial class App : Application
 
     public static PlatformServices Services { get; private set; } = null!;
 
+    /// <summary>面板、设置页、托盘共用的接口集合。</summary>
+    public static SettingsContext? Context { get; private set; }
+
+    private PanelWindow? _window;
+    private SettingsRuntime? _runtime;
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
@@ -22,55 +29,110 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var paths = AppPaths.ForCurrentUser();
-            Services = PlatformServices.CreateDefault(paths, Options.Demo);
 
-            // 生命周期不靠窗口数量决定：面板关闭只隐藏、托盘常驻，退出统一走 Shutdown()。
-            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try
+            {
+                Services = PlatformServices.CreateDefault(paths, Options.Demo);
 
-            if (CreateMainWindow(Services.SingleInstance, desktop) is { } window)
-                desktop.MainWindow = window;
+                try
+                {
+                    // 目录收紧到 0700；写不进去不阻止启动（设置页会把保存失败显示出来）。
+                    Services.Paths.EnsureDirectories();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    Console.Error.WriteLine($"创建配置目录失败：{e.Message}");
+                }
+
+                // 生命周期不靠窗口数量决定：面板关闭只隐藏、托盘常驻，退出统一走 Shutdown()。
+                desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+                Context = new SettingsContext
+                {
+                    Settings = Services.Settings,
+                    AutoStart = Services.AutoStart,
+                    Fans = Services.Fans,
+                    SingleInstance = Services.SingleInstance,
+                    Sensors = Services.Sensors,
+                    History = Services.History,
+                    Paths = Services.Paths,
+                    IsDemo = Services.IsDemo,
+                };
+
+                if (!Services.SingleInstance.TryBecomePrimary())
+                {
+                    // 已有实例：只转发意图，转发完就干净退出。
+                    Services.SingleInstance.TrySend(ForwardCommand(Options));
+                    desktop.Shutdown();
+                    base.OnFrameworkInitializationCompleted();
+                    return;
+                }
+
+                _window = new PanelWindow(Context);
+                desktop.MainWindow = _window;
+
+                // 托盘、超限提醒、仲裁定时器都在这里接上，不再只是声明。
+                _runtime = SettingsRuntime.Start(Context, () => _window, ExitApplication);
+                Services.SingleInstance.StartListening(_runtime.Router.Handle);
+
+                desktop.Exit += OnExit;
+
+                if (!Options.Tray)
+                    _window.ShowPanel();
+            }
+            catch (Exception e)
+            {
+                // 单实例目录不可用时不降级为「当首个实例继续跑」——那会双开并各自写 pwm。
+                // 其他启动期异常也同样收口：打印原因后退出，而不是带着半初始化的 UI 继续。
+                Console.Error.WriteLine($"启动失败：{e.Message}");
+                desktop.Shutdown();
+            }
         }
 
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>
-    /// 单实例握手 + 主窗口。已有实例时转发 show 并立即走干净退出；
-    /// 骨架阶段 Linux 单实例通道尚未接线（NotImplementedException），此时按唯一实例继续启动。
-    /// </summary>
-    private static ShellWindow? CreateMainWindow(ISingleInstance instance, IClassicDesktopStyleApplicationLifetime desktop)
+    /// <summary>第二个实例要执行的动作：设置页 / 面板，并带上 --tab/--mode 参数。</summary>
+    private static string ForwardCommand(CommandLineOptions options)
     {
-        try
-        {
-            if (!instance.TryBecomePrimary())
-            {
-                instance.TrySend(SingleInstanceCommands.Show);
-                desktop.Shutdown();
-                return null;
-            }
+        if (string.Equals(options.Tab, "settings", StringComparison.OrdinalIgnoreCase))
+            return "settings";
 
-            instance.StartListening(command =>
-            {
-                if (command == SingleInstanceCommands.Exit)
-                {
-                    desktop.Shutdown();
-                    return;
-                }
+        var command = SingleInstanceCommands.Show;
+        if (!string.IsNullOrWhiteSpace(options.Tab))
+            command += " --tab=" + Clean(options.Tab);
+        if (!string.IsNullOrWhiteSpace(options.Mode))
+            command += " --mode=" + Clean(options.Mode);
+        return command;
+    }
 
-                if (desktop.MainWindow is { } existing)
-                {
-                    existing.Show();
-                    existing.Activate();
-                }
-            });
-        }
-        catch (NotImplementedException)
-        {
-            // 骨架阶段：单实例还没接，直接当首个实例。
-        }
+    /// <summary>单实例通道是一行一条命令，参数里不能带换行。</summary>
+    private static string Clean(string value)
+        => value.Replace('\r', ' ').Replace('\n', ' ').Trim();
 
-        var window = new ShellWindow { DataContext = Services };
-        window.Closed += (_, _) => desktop.Shutdown();
-        return window;
+    private void ExitApplication()
+    {
+        // 面板窗口的 Closing 默认只隐藏；退出前先放行，否则 Shutdown 会被 Cancel 拦住。
+        _window?.AllowClose();
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.Shutdown();
+    }
+
+    /// <summary>设置页「退出」走这里，和托盘/--exit 共用同一条收尾路径。</summary>
+    public void RequestExit() => ExitApplication();
+
+    private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
+    {
+        _runtime?.Dispose();
+        _runtime = null;
+
+        _window?.Dispose();
+        _window = null;
+
+        Services.SingleInstance.Dispose();
+
+        // 交还 pwm1_enable=2 / platform_profile 原始档位。
+        (Services.Fans as IDisposable)?.Dispose();
     }
 }

@@ -43,6 +43,8 @@ public sealed class LhmReader
             {
                 _computer.Open();
                 IsOpen = true;
+                // A previous failed attempt is not a fact about the current session: clear it as soon as open works.
+                Error = null;
                 return;
             }
             // The portable driver is a service; right after another copy of the app used it, it can still be stopping.
@@ -99,10 +101,26 @@ public sealed class LhmReader
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-        })!;
-        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-        process.WaitForExit(5000);
-        return (process.ExitCode, output);
+        });
+        if (process is null)
+            return (-1, "");
+        // Both pipes have to be drained while the process runs: a full buffer would block it forever.
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(5000))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+            }
+
+            return (-1, "sc.exe 超时");
+        }
+
+        return (process.ExitCode, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
     }
 
     /// <summary>True once a CPU temperature has been read in this session.</summary>
@@ -127,6 +145,8 @@ public sealed class LhmReader
             HardwareDriver.Kind = HardwareDriverKind.PawnIo;
             _computer.Open();
             IsOpen = true;
+            // Opening through PawnIO worked: the earlier "initialization failed" message no longer applies.
+            Error = null;
             return true;
         }
         catch (Exception ex)
@@ -141,15 +161,15 @@ public sealed class LhmReader
         if (!IsOpen)
             return;
 
-        if (sample.CpuTemp is not null)
-            _cpuTempSeen = true;
-
         foreach (var hardware in _computer.Hardware)
         {
             ReadHardware(hardware, sample, fans);
             foreach (var sub in hardware.SubHardware)
                 ReadHardware(sub, sample, fans);
         }
+
+        if (sample.CpuTemp is not null)
+            _cpuTempSeen = true;
     }
 
     private void ReadHardware(IHardware hardware, Sample sample, List<FanInfo> fans)
@@ -276,9 +296,10 @@ public sealed class LhmReader
         {
             if (string.IsNullOrEmpty(CpuName))
                 CpuName = hardware.Name ?? "";
-            sample.CpuTemp ??= pkgTemp ?? coreMax ?? perCoreMax;
-            sample.CpuClockMhz ??= coreClock;
-            // Without the kernel driver MSR reads come back as 0 rather than failing; don't report that as a reading.
+            // 0 is "the driver did not answer", not a reading: an absent MSR must not turn into "0 °C".
+            sample.CpuTemp ??= Positive(pkgTemp) ?? Positive(coreMax) ?? Positive(perCoreMax);
+            if (coreClock is > 0)
+                sample.CpuClockMhz ??= coreClock;
             if (pkgPower is > 0)
                 sample.CpuPowerW ??= pkgPower;
         }
@@ -290,12 +311,23 @@ public sealed class LhmReader
             _gpuRank = Math.Max(_gpuRank, rank);
             if (string.IsNullOrEmpty(GpuName) || prefer)
                 GpuName = hardware.Name ?? "";
+
+            // Only overwrite what this GPU actually reported: a sleeping dGPU returning null must not wipe
+            // the iGPU readings that were already collected.
+            float? temperature = Positive(gpuTempCore) ?? Positive(gpuTemp);
+            float? load = Finite(gpuLoadCore) ?? Finite(gpuLoad);
+            float? power = Positive(gpuPower);
+            float? clock = Positive(gpuClock);
             if (prefer)
             {
-                sample.GpuTemp = gpuTempCore ?? gpuTemp;
-                sample.GpuLoad = gpuLoadCore ?? gpuLoad;
-                sample.GpuPowerW = gpuPower;
-                sample.GpuClockMhz = gpuClock;
+                if (temperature is not null)
+                    sample.GpuTemp = temperature;
+                if (load is not null)
+                    sample.GpuLoad = load;
+                if (power is not null)
+                    sample.GpuPowerW = power;
+                if (clock is not null)
+                    sample.GpuClockMhz = clock;
             }
         }
         else if (isBattery && designedCapacity.GetValueOrDefault() > 0 && fullCapacity.GetValueOrDefault() > 0)
@@ -303,6 +335,12 @@ public sealed class LhmReader
             sample.BatteryHealthPercent = Math.Clamp(fullCapacity.GetValueOrDefault() / designedCapacity.GetValueOrDefault() * 100f, 0, 100);
         }
     }
+
+    /// <summary>A reading that is only meaningful when it is above zero (temperature, clock, power).</summary>
+    private static float? Positive(float? value) => value is float v && float.IsFinite(v) && v > 0 ? v : null;
+
+    /// <summary>A reading where zero is legitimate (GPU load), but NaN / infinity are not.</summary>
+    private static float? Finite(float? value) => value is float v && float.IsFinite(v) ? v : null;
 
     private void AddFan(IHardware hardware, ISensor sensor, float value, bool isGpu, List<FanInfo> fans)
     {

@@ -3,3 +3,7 @@
 *.ico binary
 *.zip binary
 *.sh text eol=lf
+# Windows 检出出来的规则/桌面项必须保持 LF：udev 读到 \r 会解析失败，.desktop 的 Exec 会带 \r。
+*.rules text eol=lf
+*.desktop text eol=lf
+*.service text eol=lf

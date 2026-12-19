@@ -23,6 +23,14 @@ public partial class App : Application
     public bool IsDemo { get; private set; }
     public bool NoElevate { get; private set; }
 
+    /// <summary>
+    /// Settings file of this instance. Demo and render runs get their own file: they share the data
+    /// directory with the real app and used to overwrite the user's settings when they exited.
+    /// </summary>
+    public string SettingsPath => IsDemo
+        ? Path.Combine(Fanito.Core.Settings.DefaultDir, "settings.demo.json")
+        : Fanito.Core.Settings.DefaultPath;
+
     private EventWaitHandle? _showEvent;
     private EventWaitHandle? _exitEvent;
     private RegisteredWaitHandle? _showReg;
@@ -34,15 +42,108 @@ public partial class App : Application
 
     public static string LogPath => Path.Combine(Settings.DefaultDir, "log.txt");
 
+    private const long MaxLogBytes = 512 * 1024;
+    private const int MaxQueuedLines = 512;
+    private static readonly object LogSync = new();
+    private static readonly Queue<string> LogQueue = new();
+    private static Thread? _logThread;
+    private static bool _logClosing;
+
+    /// <summary>
+    /// Queues one log line for the single writer thread. The UI, the poll timer and the fan writer all call
+    /// this; writing from each of them directly made one lose its line whenever another held the file.
+    /// The queue is bounded so logging can never stall the caller.
+    /// </summary>
     public static void Log(string message)
+    {
+        lock (LogSync)
+        {
+            if (_logClosing || LogQueue.Count >= MaxQueuedLines)
+                return;
+            LogQueue.Enqueue($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}");
+            if (_logThread is null)
+            {
+                _logThread = new Thread(LogLoop) { IsBackground = true, Name = "log-writer" };
+                _logThread.Start();
+            }
+            else
+            {
+                System.Threading.Monitor.Pulse(LogSync);
+            }
+        }
+    }
+
+    private static void LogLoop()
+    {
+        while (true)
+        {
+            string line;
+            lock (LogSync)
+            {
+                while (LogQueue.Count == 0 && !_logClosing)
+                    System.Threading.Monitor.Wait(LogSync, 500);
+                if (LogQueue.Count == 0)
+                    return;
+                line = LogQueue.Dequeue();
+            }
+
+            AppendLogLine(line);
+        }
+    }
+
+    private static void AppendLogLine(string line)
     {
         try
         {
             Directory.CreateDirectory(Settings.DefaultDir);
-            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}");
+            // Rotate instead of growing forever: log.2.txt is the oldest kept file.
+            var file = new FileInfo(LogPath);
+            if (file.Exists && file.Length > MaxLogBytes)
+                RotateLog();
+
+            using var stream = new FileStream(LogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            using var writer = new StreamWriter(stream);
+            writer.WriteLine(line);
         }
         catch
         {
+        }
+    }
+
+    private static void RotateLog()
+    {
+        string path = LogPath;
+        try
+        {
+            if (File.Exists(path + ".2.txt"))
+                File.Delete(path + ".2.txt");
+            if (File.Exists(path + ".1.txt"))
+                File.Move(path + ".1.txt", path + ".2.txt");
+            if (File.Exists(path))
+                File.Move(path, path + ".1.txt");
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>Lets the writer drain the queue before the process goes away.</summary>
+    private static void FlushLog(int timeoutMs)
+    {
+        var deadline = DateTime.Now.AddMilliseconds(timeoutMs);
+        while (DateTime.Now < deadline)
+        {
+            lock (LogSync)
+            {
+                if (LogQueue.Count == 0)
+                {
+                    _logClosing = true;
+                    System.Threading.Monitor.Pulse(LogSync);
+                    return;
+                }
+            }
+
+            Thread.Sleep(20);
         }
     }
 
@@ -60,7 +161,9 @@ public partial class App : Application
 
         IsDemo = e.Args.Contains("--demo");
         NoElevate = e.Args.Contains("--no-elevate");
-        string prefix = IsDemo ? "Fanito.Demo." : NoElevate ? "Fanito.NoElevate." : "Fanito.";
+        // One instance name per data set, not per privilege: a normal and a --no-elevate copy share the
+        // same settings.json and thermal-history.json, so they must not run side by side writing both.
+        string prefix = IsDemo ? "Fanito.Demo." : "Fanito.";
         // A render run is a tool, not an app instance: several may run at once and none should summon a running copy.
         if (e.Args.Any(arg => arg.StartsWith("--render-dir=", StringComparison.OrdinalIgnoreCase)))
             prefix += $"Render{Environment.ProcessId}.";
@@ -69,22 +172,22 @@ public partial class App : Application
         if (e.Args.Contains("--exit"))
         {
             // Works without elevation while the running instance allowed it (see CreateSharedEvent).
-            if (EventWaitHandle.TryOpenExisting(prefix + "Exit", out var exit))
-            {
-                using (exit)
-                    exit.Set();
-            }
-
+            // Every mode is signalled: an older build used a separate name per privilege level.
+            TrySignal("Fanito.Exit");
+            TrySignal("Fanito.Demo.Exit");
+            TrySignal("Fanito.NoElevate.Exit");
+            // Give the target a moment to act before this process disappears.
+            Thread.Sleep(200);
+            FlushLog(500);
             Shutdown();
             return;
         }
 
         // Already running? Just ask it to show the panel; no second elevation needed.
-        if (!NoElevate && EventWaitHandle.TryOpenExisting(prefix + "Show", out var running))
+        if (TrySignal(prefix + "Show"))
         {
-            using (running)
-                running.Set();
             Log("another instance is running: asked it to show the panel");
+            FlushLog(500);
             Shutdown();
             return;
         }
@@ -95,7 +198,7 @@ public partial class App : Application
         {
             try
             {
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath!, string.Join(' ', e.Args))
+                Process.Start(new ProcessStartInfo(Environment.ProcessPath!, QuoteArguments(e.Args))
                 {
                     UseShellExecute = true,
                     Verb = "runas",
@@ -135,7 +238,9 @@ public partial class App : Application
         SessionEnding += (_, _) => ExitApp();
 
         Directory.CreateDirectory(Settings.DefaultDir);
-        Settings = Settings.Load(Settings.DefaultPath);
+        Settings = Settings.Load(SettingsPath, out string? settingsWarning);
+        if (settingsWarning is not null)
+            Log("settings: " + settingsWarning);
         ThemeManager.Apply(Settings.Theme);
 
         Monitor = new MonitorService(Settings, IsDemo);
@@ -145,11 +250,28 @@ public partial class App : Application
         Panel = new PanelWindow();
         Tray = new TrayIcon(this);
         MainWindow = Panel;
+        if (settingsWarning is not null)
+            Tray.Notify("设置没有完整读取", settingsWarning, true);
 
         Monitor.Updated += snapshot => Dispatcher.InvokeAsync(() => OnUpdated(snapshot), DispatcherPriority.Background);
         Monitor.Start(Settings.RefreshIntervalMs);
         Fans.Start();
         ThemeManager.StartWatching();
+
+        // Opening the sensor backend can spend seconds in the portable-driver cleanup. The panel is already
+        // on screen and shows the initializing note until the first real snapshot arrives.
+        Task.Run(() =>
+        {
+            try
+            {
+                Monitor.Initialize();
+            }
+            catch (Exception ex)
+            {
+                Log("sensor init failed: " + ex);
+                Monitor.FailInitialization("传感器初始化失败：" + ex.Message);
+            }
+        });
 
         foreach (string arg in e.Args)
         {
@@ -157,8 +279,11 @@ public partial class App : Application
             if (arg.StartsWith("--tab=", StringComparison.OrdinalIgnoreCase) && int.TryParse(arg[6..], out int tab))
                 _settingsTab = tab;
             else if (arg.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase) && Enum.TryParse<FanMode>(arg[7..], true, out FanMode mode))
-                Dispatcher.InvokeAsync(() =>
+                Dispatcher.InvokeAsync(async () =>
                 {
+                    // The sensor open runs in the background now, so the fan table may not exist yet.
+                    for (int i = 0; i < 200 && !Monitor.IsInitialized; i++)
+                        await Task.Delay(100);
                     // Demo fans can always be driven; real ones only when the machine allows it.
                     if (Monitor.Latest.HasControllableFan)
                         Fans.SetMode(mode);
@@ -179,10 +304,12 @@ public partial class App : Application
 
             Dispatcher.InvokeAsync(async () =>
             {
-                // Let a few real ticks land so the charts have a live tail.
-                await Task.Delay(3000);
                 try
                 {
+                    // Wait for the background sensor open, then let a few ticks land so the charts have a live tail.
+                    for (int i = 0; i < 200 && !Monitor.IsInitialized; i++)
+                        await Task.Delay(100);
+                    await Task.Delay(3000);
                     Panel.RenderToPng(Path.Combine(renderDir, "panel.png"));
                     // The other ways the panel can be laid out on shorter screens, and the scrollbar fallback.
                     for (int layout = 1; layout < PanelWindow.LayoutCount; layout++)
@@ -202,9 +329,12 @@ public partial class App : Application
                 {
                     Log("render failed: " + ex);
                 }
-
-                // Whatever happened, a render run must never stay alive as a hidden process.
-                Shutdown();
+                finally
+                {
+                    // Whatever happened — including a failure in the delay — a render run must never stay alive.
+                    FlushLog(1000);
+                    Shutdown();
+                }
             }, DispatcherPriority.ApplicationIdle);
         }
 
@@ -276,6 +406,63 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// Signals a named instance event if one exists. The event can exist under another integrity level or
+    /// account, where opening it throws UnauthorizedAccessException; that is reported as "not running here"
+    /// instead of crashing the start-up (or the --exit run).
+    /// </summary>
+    private static bool TrySignal(string name)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(name, out var handle))
+                return false;
+            using (handle)
+                handle.Set();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("instance signal " + name + " failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Joins arguments for StartInfo.Arguments with the Windows quoting rules, so a --render-dir with a
+    /// space in it survives the UAC restart as one argument.
+    /// </summary>
+    private static string QuoteArguments(IEnumerable<string> args)
+        => string.Join(' ', args.Select(QuoteArgument));
+
+    private static string QuoteArgument(string arg)
+    {
+        if (arg.Length > 0 && !arg.Any(c => c == ' ' || c == '\t' || c == '"'))
+            return arg;
+
+        var builder = new System.Text.StringBuilder("\"");
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (c == '"')
+                builder.Append('\\', backslashes * 2 + 1);
+            else
+                builder.Append('\\', backslashes);
+            builder.Append(c);
+            backslashes = 0;
+        }
+
+        builder.Append('\\', backslashes * 2);
+        builder.Append('"');
+        return builder.ToString();
+    }
+
     public void ExitApp()
     {
         if (_exited)
@@ -285,18 +472,22 @@ public partial class App : Application
         Log("exit: releasing fans");
         try
         {
-            Fans?.ReleaseAll();
+            // Dispose stops the 2 s fan timer before releasing: ReleaseAll alone left it free to write the
+            // manual levels again a couple of seconds later.
+            Fans?.Dispose();
         }
-        catch
+        catch (Exception ex)
         {
+            Log("fan dispose: " + ex.Message);
         }
 
         try
         {
             Monitor?.Dispose();
         }
-        catch
+        catch (Exception ex)
         {
+            Log("monitor dispose: " + ex.Message);
         }
 
         try
@@ -309,7 +500,11 @@ public partial class App : Application
 
         _showReg?.Unregister(null);
         _exitReg?.Unregister(null);
-        Settings?.Save(Settings.DefaultPath);
+        _showEvent?.Dispose();
+        _exitEvent?.Dispose();
+        if (Settings is not null && !Settings.Save(SettingsPath))
+            Log("settings save failed on exit");
+        FlushLog(1000);
         Shutdown();
     }
 
@@ -320,16 +515,35 @@ public partial class App : Application
             _exited = true;
             try
             {
-                Fans?.ReleaseAll();
+                Fans?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log("fan dispose: " + ex.Message);
+            }
+
+            try
+            {
+                Monitor?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log("monitor dispose: " + ex.Message);
+            }
+
+            try
+            {
+                Tray?.Dispose();
             }
             catch
             {
             }
 
-            Monitor?.Dispose();
-            Tray?.Dispose();
+            if (Settings is not null && !Settings.Save(SettingsPath))
+                Log("settings save failed on exit");
         }
 
+        FlushLog(1000);
         base.OnExit(e);
     }
 

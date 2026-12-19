@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -129,39 +130,115 @@ public sealed class AppSettings
     public bool AlertSound { get; set; } = true;
     public bool AlertRepeat { get; set; } = true;
 
+    /// <summary>
+    /// 指定 hwmon 目录（可写 pwm 的 /sys/class/hwmon/hwmonN）。为空表示自动探测 HP hwmon。
+    /// 写成属性才会被序列化；LinuxFanController 从这里读取，优先级低于 --hwmon 与环境变量。
+    /// </summary>
+    public string? HwmonPath { get; set; }
+
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>最近一次 Load 的失败原因；正常时为 null。UI / 日志据此提示「设置被重置」。</summary>
+    public static string? LastLoadError { get; private set; }
+
     public static AppSettings Load(string path)
     {
+        LastLoadError = null;
+
+        if (!File.Exists(path))
+            return CreateDefault();
+
         try
         {
-            if (File.Exists(path) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions) is { } loaded)
+            var json = File.ReadAllBytes(path);
+            if (json.Length == 0)
             {
-                loaded.Normalize();
-                return loaded;
+                LastLoadError = "设置文件为空，已使用默认值。";
+                return CreateDefault();
             }
-        }
-        catch
-        {
-        }
 
+            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+            if (loaded is null)
+            {
+                LastLoadError = "设置文件内容是 null，已使用默认值。";
+                BackupCorrupt(path);
+                return CreateDefault();
+            }
+
+            loaded.Normalize();
+            return loaded;
+        }
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or JsonException
+                                      or NotSupportedException
+                                      or ArgumentException
+                                      or System.Security.SecurityException)
+        {
+            LastLoadError = $"设置文件读取失败（{e.Message}），已使用默认值。";
+            BackupCorrupt(path);
+            return CreateDefault();
+        }
+    }
+
+    /// <summary>原子保存并抛出失败原因；需要自行处理的调用方用 <see cref="TrySave"/>。</summary>
+    public void Save(string path)
+    {
+        if (!TrySave(path, out string? error))
+            throw new IOException(error ?? "保存设置失败。");
+    }
+
+    /// <summary>原子保存并回报失败原因（磁盘满、目录只读等），不再静默吞掉异常。</summary>
+    public bool TrySave(string path, out string? error)
+    {
+        error = null;
+
+        try
+        {
+            Normalize();
+            var payload = JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
+            AtomicFile.Write(
+                path,
+                payload,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                trailingNewline: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or JsonException
+                                      or NotSupportedException
+                                      or ArgumentException
+                                      or System.Security.SecurityException)
+        {
+            error = e.Message;
+            return false;
+        }
+    }
+
+    private static AppSettings CreateDefault()
+    {
         var fresh = new AppSettings();
         fresh.Normalize();
         return fresh;
     }
 
-    public void Save(string path)
+    /// <summary>损坏的文件改名留档，避免下一次保存把用户原来的内容彻底覆盖掉。</summary>
+    private static void BackupCorrupt(string path)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+            if (!File.Exists(path))
+                return;
+
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            File.Move(path, path + ".corrupt-" + stamp, overwrite: true);
         }
-        catch
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
         }
     }
@@ -171,6 +248,7 @@ public sealed class AppSettings
         Curves ??= new();
         ManualSpeeds ??= new();
         HiddenBlocks ??= new();
+        HwmonPath = string.IsNullOrWhiteSpace(HwmonPath) ? null : HwmonPath.Trim();
         RefreshIntervalMs = Math.Clamp(RefreshIntervalMs, 300, 5000);
         EnsureCurve("Quiet");
         EnsureCurve("Balanced");

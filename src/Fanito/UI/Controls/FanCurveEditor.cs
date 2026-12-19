@@ -64,14 +64,20 @@ public sealed class FanCurveEditor : FrameworkElement
         gridPen.Freeze();
         double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
+        double lastLabelRight = double.NegativeInfinity;
         for (int temp = (int)TempMin; temp <= TempMax; temp += 10)
         {
             double x = Math.Round(X(temp)) + 0.5;
             dc.DrawLine(gridPen, new Point(x, 4), new Point(x, h - Pad + 4));
-            if (temp % 20 == 0 || temp == (int)TempMin || temp == (int)TempMax)
+            // Label the same places the grid is drawn; only an actual collision is skipped, so 50/70/90 are
+            // not silently missing while their gridlines are there.
+            var label = new FormattedText(temp.ToString(CultureInfo.InvariantCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 10, secondary, ppd);
+            double labelX = Math.Clamp(x - label.Width / 2, 0, Math.Max(0, w - label.Width));
+            bool endpoint = temp == (int)TempMin || temp == (int)TempMax;
+            if (endpoint || labelX > lastLabelRight + 6)
             {
-                var label = new FormattedText(temp.ToString(), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 10, secondary, ppd);
-                dc.DrawText(label, new Point(x - label.Width / 2, h - label.Height - 2));
+                dc.DrawText(label, new Point(labelX, h - label.Height - 2));
+                lastLabelRight = labelX + label.Width;
             }
         }
 

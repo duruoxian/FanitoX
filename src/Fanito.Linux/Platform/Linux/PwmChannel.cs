@@ -26,7 +26,8 @@ public sealed class PwmChannel
         HwmonName = hwmonName;
         Index = index;
         PwmPath = Path.Combine(Directory, $"pwm{index}");
-        EnablePath = Path.Combine(Directory, "pwm1_enable");
+        // 多通道驱动可能给每一路独立的 pwmN_enable；没有就沿用共享的 pwm1_enable。
+        EnablePath = ChooseEnablePath(Directory, index);
         FanInputPath = Path.Combine(Directory, $"fan{index}_input");
 
         var hwmon = Path.GetFileName(Directory);
@@ -55,6 +56,12 @@ public sealed class PwmChannel
     public bool EnableWritable { get; private set; }
 
     public bool CanControl => PwmWritable && EnableWritable;
+
+    private static string ChooseEnablePath(string directory, int index)
+    {
+        var perChannel = Path.Combine(directory, $"pwm{index}_enable");
+        return File.Exists(perChannel) ? perChannel : Path.Combine(directory, "pwm1_enable");
+    }
 
     /// <summary>只打开一次写句柄来判断权限，不写入任何内容，也不产生日志。</summary>
     public void ProbeWritable()
@@ -96,6 +103,13 @@ public sealed class PwmChannel
     {
         try
         {
+            // 只碰 sysfs：把 FANITO_HWMON_PATH 指向 /tmp 下的 FIFO 会让「打开写句柄」永久阻塞。
+            if (OperatingSystem.IsLinux() && !UnixIdentity.IsSysfsPath(path))
+                return false;
+
+            if (UnixIdentity.IsSymbolicLink(path))
+                return false;
+
             if (!File.Exists(path))
                 return false;
 
@@ -138,11 +152,21 @@ public sealed class PwmChannel
             : null;
     }
 
-    public static string? TryReadText(string path)
+    public static string? TryReadText(string path, int maxBytes = 512)
     {
         try
         {
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            // FIFO、设备节点等非普通文件在 sysfs 之外：直接拒绝，避免读不到结尾而永久阻塞。
+            if (OperatingSystem.IsLinux() && !UnixIdentity.IsSysfsPath(path))
+                return null;
+            if (UnixIdentity.IsSymbolicLink(path) || !File.Exists(path))
+                return null;
+
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
+            var buffer = new byte[Math.Clamp(maxBytes, 16, 4096)];
+            int read = stream.Read(buffer, 0, buffer.Length);
+            return read <= 0 ? null : Encoding.UTF8.GetString(buffer, 0, read);
         }
         catch (Exception)
         {
@@ -156,6 +180,18 @@ public sealed class PwmChannel
     private static bool TryWriteText(string path, string value, out string? error)
     {
         error = null;
+        if (OperatingSystem.IsLinux() && !UnixIdentity.IsSysfsPath(path))
+        {
+            error = "路径不在 /sys 下，拒绝写入";
+            return false;
+        }
+
+        if (UnixIdentity.IsSymbolicLink(path))
+        {
+            error = "路径是符号链接，拒绝写入";
+            return false;
+        }
+
         try
         {
             using var stream = new FileStream(
@@ -219,12 +255,45 @@ public sealed class PlatformProfileChannel
         return Choices.Count > 0 ? Choices[0] : null;
     }
 
+    /// <summary>
+    /// 交还时优先恢复进程启动时读到的档位（用户原本可能是 performance / quiet），
+    /// 只有那个档位已经不在 choices 里才退回内核标准档。
+    /// </summary>
+    public string? PreferredReleaseProfile()
+    {
+        if (!string.IsNullOrWhiteSpace(OriginalProfile))
+        {
+            if (Choices.Count == 0)
+                return OriginalProfile;
+
+            foreach (var choice in Choices)
+            {
+                if (string.Equals(choice, OriginalProfile, StringComparison.OrdinalIgnoreCase))
+                    return choice;
+            }
+        }
+
+        return Pick("balanced", "quiet", "performance");
+    }
+
     public bool TryWrite(string? profile, out string? error)
     {
         error = null;
         if (string.IsNullOrWhiteSpace(profile))
         {
             error = "platform_profile 没有可用档位";
+            return false;
+        }
+
+        if (OperatingSystem.IsLinux() && !UnixIdentity.IsSysfsPath(ProfilePath))
+        {
+            error = "platform_profile 不在 /sys 下，拒绝写入";
+            return false;
+        }
+
+        if (UnixIdentity.IsSymbolicLink(ProfilePath))
+        {
+            error = "platform_profile 是符号链接，拒绝写入";
             return false;
         }
 

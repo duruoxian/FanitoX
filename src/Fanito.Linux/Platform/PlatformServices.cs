@@ -28,10 +28,12 @@ public sealed class PlatformServices
         IsDemo = false,
         Sensors = new LinuxSensorSource(),
         Fans = new LinuxFanController(paths),
-        Settings = new JsonSettingsStore(paths),
-        History = new JsonHistoryStore(paths),
-        AutoStart = new DesktopAutoStart(paths),
-        SingleInstance = new UnixSocketSingleInstance(paths),
+        // 三个实现都使用原子写/真实单实例；JsonSettingsStore / JsonHistoryStore /
+        // UnixSocketSingleInstance / DesktopAutoStart 曾是未实现的桩，不能接在这里。
+        Settings = new LinuxSettingsStore(paths),
+        History = new LinuxHistoryStore(paths),
+        AutoStart = new LinuxAutoStart(paths),
+        SingleInstance = new LinuxSingleInstance(paths),
     };
 
     public static PlatformServices CreateDemo(AppPaths paths) => new()

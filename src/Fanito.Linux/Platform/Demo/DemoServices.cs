@@ -9,9 +9,18 @@ public sealed class InMemorySettingsStore : ISettingsStore
 
     public string Path => "<memory>";
 
+    public string? LastError => null;
+
     public AppSettings Load() => _settings;
 
     public void Save(AppSettings settings) => _settings = settings;
+
+    public bool TrySave(AppSettings settings, out string? error)
+    {
+        _settings = settings;
+        error = null;
+        return true;
+    }
 
     private static AppSettings CreateDefault()
     {

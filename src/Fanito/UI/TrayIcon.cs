@@ -85,7 +85,7 @@ public sealed class TrayIcon : IDisposable
         if (!AutoStart.Set(enable))
         {
             _autoStartItem.IsChecked = AutoStart.IsEnabled();
-            Notify("开机启动没有设置成功", "创建计划任务需要管理员权限。", true);
+            Notify("开机启动没有设置成功", AutoStart.LastFailure ?? "创建计划任务需要管理员权限。", true);
         }
     }
 
@@ -155,7 +155,13 @@ public sealed class TrayIcon : IDisposable
     }
 
     /// <summary>Draws the reading (or the fan mark) into a tray-sized icon in the taskbar's text colour.</summary>
-    private DIcon Render(string? text, bool dark) => ToIcon(RenderBitmap(text, dark, _sizePx));
+    private DIcon Render(string? text, bool dark)
+    {
+        // The bitmap is only the source for the HICON: the icon is cloned, the HICON destroyed and the
+        // bitmap has to be disposed here. The reading changes every second, so leaking it drains GDI handles.
+        using var bitmap = RenderBitmap(text, dark, _sizePx);
+        return ToIcon(bitmap);
+    }
 
     internal static DIcon ToIcon(DBitmap bitmap)
     {

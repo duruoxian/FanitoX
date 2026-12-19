@@ -147,7 +147,7 @@ public sealed class AlertNotifier : IAlertNotifier
         try
         {
             Directory.CreateDirectory(_paths.StateDir);
-            var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [提醒/{channel}] {title} — {body}{Environment.NewLine}";
+            var line = $"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)} [提醒/{channel}] {title} — {body}{Environment.NewLine}";
             File.AppendAllText(_paths.LogFile, line, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
@@ -167,7 +167,9 @@ internal static class NotifySendLocator
     public static string? Find()
     {
         var overridePath = Environment.GetEnvironmentVariable("FANITO_NOTIFY_SEND");
-        if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath))
+        if (!string.IsNullOrWhiteSpace(overridePath)
+            && Path.IsPathRooted(overridePath)
+            && IsExecutable(overridePath))
             return overridePath;
 
         var path = Environment.GetEnvironmentVariable("PATH");
@@ -178,8 +180,14 @@ internal static class NotifySendLocator
         {
             try
             {
-                var candidate = Path.Combine(directory.Trim(), CommandName);
-                if (File.Exists(candidate))
+                var trimmed = directory.Trim();
+
+                // 相对条目（"." 之类）会让「PATH 指向谁的目录」由当前工作目录决定，直接跳过。
+                if (!Path.IsPathRooted(trimmed))
+                    continue;
+
+                var candidate = Path.Combine(trimmed, CommandName);
+                if (IsExecutable(candidate))
                     return candidate;
             }
             catch (ArgumentException)
@@ -189,5 +197,25 @@ internal static class NotifySendLocator
         }
 
         return null;
+    }
+
+    /// <summary>PATH 里同名普通文件不可执行：只看存在性会让 Process.Start 抛 Win32Exception。</summary>
+    private static bool IsExecutable(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return false;
+
+            if (OperatingSystem.IsWindows())
+                return true;
+
+            var mode = File.GetUnixFileMode(path);
+            return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 }

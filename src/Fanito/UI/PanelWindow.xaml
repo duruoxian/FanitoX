@@ -92,13 +92,20 @@
         </Style>
     </Window.Resources>
 
-    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid x:Name="ContentRoot" Margin="16,12,16,12">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+    <Grid x:Name="LayoutRoot">
+        <Grid.RowDefinitions>
+            <!-- The footer keeps its own row: inside the ScrollViewer it scrolled out of sight on a 420 DIP
+                 high window, which hid the only 设置/退出 entry points. -->
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer x:Name="Scroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid x:Name="ContentRoot" Margin="16,12,16,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
             <StackPanel>
                 <!-- 标题 + 风扇模式 -->
@@ -134,9 +141,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="ChipTitle" Text="芯片" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,8,7" />
-                        <TextBlock x:Name="TempValue" Text="—" FontSize="32" FontWeight="SemiBold" />
-                        <TextBlock x:Name="TempMax" Text="最高 —" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="10,0,0,8" />
+                        <TextBlock x:Name="ChipTitle" Text="芯片" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,8,6" />
+                        <TextBlock x:Name="TempValue" Text="—" FontSize="30" FontWeight="SemiBold" />
+                        <TextBlock x:Name="TempMax" Text="最高 —" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Bottom" Margin="6,0,0,5" />
                     </StackPanel>
                     <Border Grid.Column="1" Background="{DynamicResource SegBg}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
@@ -168,7 +175,7 @@
                     <!-- 风扇转速历史 -->
                     <Border x:Name="FanChartSection" Style="{StaticResource Card}" Padding="10,10,8,8" Visibility="Collapsed">
                         <StackPanel>
-                            <TextBlock Text="风扇转速" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,4" />
+                            <TextBlock Text="风扇转速 · rpm" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="4,0,0,4" />
                             <ctl:HistoryChart x:Name="FanChart" Height="44" BarsMode="True" />
                         </StackPanel>
                     </Border>
@@ -179,15 +186,15 @@
                         <UniformGrid x:Name="FansHost" Columns="2" />
                     </StackPanel>
 
-                    <!-- 系统区块；外边距在代码里按可见的卡片算 -->
-                    <UniformGrid x:Name="Cards" Columns="3">
+                    <!-- 系统区块；间距与位置在代码里按可见的卡片算，列宽严格等分 -->
+                    <Grid x:Name="Cards">
                         <ctl:StatCard x:Name="CardCpu" />
                         <ctl:StatCard x:Name="CardMem" />
                         <ctl:StatCard x:Name="CardGpu" />
                         <ctl:StatCard x:Name="CardNet" />
                         <ctl:StatCard x:Name="CardDisk" />
                         <ctl:StatCard x:Name="CardPower" />
-                    </UniformGrid>
+                    </Grid>
 
                     <!-- 占用 CPU 最多的应用 -->
                     <StackPanel x:Name="TopAppsSection">
@@ -202,19 +209,20 @@
                 </StackPanel>
                 <StackPanel x:Name="SideStack" Grid.Column="2" Visibility="Collapsed" />
             </Grid>
-
-            <!-- 页脚 -->
-            <Grid Grid.Row="2" Margin="0,8,2,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="HoverInfo" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Content="设置" Style="{StaticResource FooterButton}" Click="OnSettingsClick" Margin="0,0,8,0" />
-                    <Button Content="退出" Style="{StaticResource FooterButton}" Click="OnQuitClick" />
-                </StackPanel>
-            </Grid>
         </Grid>
     </ScrollViewer>
+
+    <!-- 页脚：固定在窗口底部，不随内容滚动 -->
+    <Grid x:Name="Footer" Grid.Row="1" Margin="16,8,18,12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="HoverInfo" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <Button Content="设置" Style="{StaticResource FooterButton}" Click="OnSettingsClick" Margin="0,0,8,0" />
+            <Button Content="退出" Style="{StaticResource FooterButton}" Click="OnQuitClick" />
+        </StackPanel>
+    </Grid>
+</Grid>
 </Window>

@@ -16,7 +16,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock x:Name="TitleText" Foreground="{DynamicResource TextSecondary}" FontSize="12" />
-            <TextBlock x:Name="SubText" Grid.Row="1" Foreground="{DynamicResource TextPrimary}" FontSize="15" FontWeight="SemiBold" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="SubText" Grid.Row="1" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="ValueText" Grid.Row="2" Foreground="{DynamicResource TextSecondary}" FontSize="12" TextTrimming="CharacterEllipsis" />
             <ctl:Sparkline x:Name="Spark" Grid.Row="3" Height="22" Margin="0,4,0,0" />
         </Grid>

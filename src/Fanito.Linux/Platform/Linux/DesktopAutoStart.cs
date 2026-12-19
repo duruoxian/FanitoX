@@ -3,22 +3,28 @@ using Fanito.Core;
 namespace Fanito.Platform.Linux;
 
 /// <summary>
-/// ~/.config/autostart/fanito.desktop。骨架阶段先能判断是否已启用，
-/// 写入/删除由设置与托盘负责；自启无法提权，文案必须说明 udev 权限前提。
+/// 兼容外壳：自启的实际写法在 <see cref="LinuxAutoStart"/>（$XDG_CONFIG_HOME/autostart/fanito.desktop，
+/// 原子写、Exec 指向当前可执行文件）。这里只做委托，避免再出现「调用方拿到 NotImplementedException」。
 /// </summary>
 public sealed class DesktopAutoStart : IAutoStart
 {
-    private readonly AppPaths _paths;
+    private readonly LinuxAutoStart _inner;
 
-    public DesktopAutoStart(AppPaths paths) => _paths = paths;
+    public DesktopAutoStart(AppPaths paths)
+        : this(new LinuxAutoStart(paths))
+    {
+    }
 
-    public string DesktopFile => _paths.AutoStartFile;
+    public DesktopAutoStart(LinuxAutoStart inner) => _inner = inner;
 
-    public bool IsEnabled => File.Exists(DesktopFile);
+    public string DesktopFile => _inner.DesktopFile;
 
-    public void Enable()
-        => throw new NotImplementedException("写 fanito.desktop 尚未实现。");
+    public bool IsEnabled => _inner.IsEnabled;
 
-    public void Disable()
-        => throw new NotImplementedException("删 fanito.desktop 尚未实现。");
+    public void Enable() => _inner.Enable();
+
+    public void Disable() => _inner.Disable();
+
+    /// <summary>最近一次失败原因；成功时为 null。</summary>
+    public string? LastError => _inner.LastError;
 }

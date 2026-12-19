@@ -83,8 +83,8 @@ public sealed class SettingsRuntime : IDisposable
     /// <summary>手动触发一次仲裁（设置页切换「让位」后可以立刻生效）。</summary>
     public async Task<(bool Yielded, string? Error)> YieldNowAsync()
     {
-        _arbitration.Scan();
-        var result = await _arbitration.YieldIfNeededAsync().ConfigureAwait(false);
+        await Task.Run(() => _arbitration.Scan()).ConfigureAwait(true);
+        var result = await _arbitration.YieldIfNeededAsync().ConfigureAwait(true);
         LastArbitrationError = result.Error;
         return result;
     }
@@ -97,12 +97,14 @@ public sealed class SettingsRuntime : IDisposable
         _ticking = true;
         try
         {
-            _arbitration.Scan();
+            // /proc 扫描放到线程池：每个 pid 都要读 comm/cmdline，不该占 UI 线程。
+            await Task.Run(() => _arbitration.Scan()).ConfigureAwait(true);
             var result = await _arbitration.YieldIfNeededAsync().ConfigureAwait(true);
             LastArbitrationError = result.Error;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e)
         {
+            // async void 的未观察异常会结束进程；仲裁失败只记录原因。
             LastArbitrationError = e.Message;
         }
         finally
@@ -118,6 +120,9 @@ public sealed class SettingsRuntime : IDisposable
         _disposed = true;
 
         _arbitrationTimer?.Stop();
+        // DispatcherTimer 没有 Dispose；Stop 之后不会再有 Tick，事件源随运行时对象一起释放。
+        _ticking = false;
+
         Alerts.Dispose();
         Tray.Dispose();
     }

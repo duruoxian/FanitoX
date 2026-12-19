@@ -1,8 +1,9 @@
 namespace Fanito.Core;
 
 /// <summary>
-/// 命令行解析。骨架阶段只消费 --version / --exit / --probe / --render-dir / --demo；
-/// --tab 与 --mode 预留给设置窗口与截图流水线。--no-elevate 仍然接受但无效果（GUI 本就普通用户）。
+/// 命令行解析。消费 --version / --exit / --probe / --render-dir / --demo / --tray；
+/// --tab / --mode 用于把「再次启动时打开设置」的意图带进单实例通道。
+/// --no-elevate 仍然接受但无效果（GUI 本就普通用户）。
 /// 两种写法都收：--render-dir=DIR 与 --render-dir DIR。
 /// </summary>
 public sealed class CommandLineOptions
@@ -11,6 +12,7 @@ public sealed class CommandLineOptions
     public bool Exit { get; init; }
     public bool Probe { get; init; }
     public bool Demo { get; init; }
+    public bool Tray { get; init; }
     public string? RenderDir { get; init; }
     public string? Tab { get; init; }
     public string? Mode { get; init; }
@@ -18,7 +20,7 @@ public sealed class CommandLineOptions
     public static CommandLineOptions Parse(IEnumerable<string> args)
     {
         var list = args.ToList();
-        bool version = false, exit = false, probe = false, demo = false;
+        bool version = false, exit = false, probe = false, demo = false, tray = false;
         string? renderDir = null, tab = null, mode = null;
 
         for (int i = 0; i < list.Count; i++)
@@ -42,6 +44,9 @@ public sealed class CommandLineOptions
                 case "--demo":
                     demo = true;
                     break;
+                case "--tray":
+                    tray = true;
+                    break;
                 case "--no-elevate":
                     break;
                 default:
@@ -61,6 +66,7 @@ public sealed class CommandLineOptions
             Exit = exit,
             Probe = probe,
             Demo = demo,
+            Tray = tray,
             RenderDir = string.IsNullOrWhiteSpace(renderDir) ? null : renderDir,
             Tab = tab,
             Mode = mode,

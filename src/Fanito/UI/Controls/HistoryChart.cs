@@ -63,6 +63,22 @@ public sealed class HistoryChart : FrameworkElement
 
     public HistoryChart() => SnapsToDevicePixels = true;
 
+    /// <summary>Rounds a raw grid interval up to 1, 2, 2.5, 4, 5 or 10 × 10^n so the labels stay readable.</summary>
+    private static double NiceStep(double raw)
+    {
+        if (!(raw > 0))
+            return 1;
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        double normalized = raw / magnitude;
+        double nice = normalized <= 1 ? 1
+            : normalized <= 2 ? 2
+            : normalized <= 2.5 ? 2.5
+            : normalized <= 4 ? 4
+            : normalized <= 5 ? 5
+            : 10;
+        return nice * magnitude;
+    }
+
     /// <summary>Sample index under a point (x relative to this element), or -1 when outside the plot.</summary>
     public int IndexAt(double x)
     {
@@ -95,19 +111,40 @@ public sealed class HistoryChart : FrameworkElement
         }
 
         double plotW = Math.Max(1, w - RightGutter), plotH = Math.Max(1, h - TopPad);
-        double min = MinY, max = MaxY <= MinY ? MinY + 1 : MaxY;
+        double dataMin = MinY, dataMax = MaxY <= MinY ? MinY + 1 : MaxY;
+        double min = dataMin, max = dataMax;
 
         var gridPen = new Pen(ThemeManager.Get<Brush>("GridLine"), 1);
         gridPen.Freeze();
         // Short charts (the fan strip) only get room for the top and bottom gridline and label.
         bool shortChart = ActualHeight < 90;
         int divisions = shortChart ? 1 : 4;
+
+        // The grid step is a round number, so the labels are evenly spaced instead of 30/48/65/83/100.
+        double gridStep = 0;
+        if (divisions > 1)
+        {
+            gridStep = NiceStep((dataMax - dataMin) / divisions);
+            min = Math.Floor(dataMin / gridStep) * gridStep;
+            max = min + divisions * gridStep;
+            // The rounded-down minimum can leave the top out of range; moving the window down one step
+            // keeps the number of divisions while covering the whole axis.
+            for (int guard = 0; max < dataMax - gridStep * 0.001 && guard < 4; guard++)
+            {
+                min -= gridStep;
+                max += gridStep;
+            }
+
+            if (max <= min)
+                max = min + gridStep;
+        }
+
         for (int k = 0; k <= divisions; k++)
         {
-            double value = min + (max - min) * k / divisions;
+            double value = divisions > 1 ? min + gridStep * k : min + (max - min) * k / divisions;
             double y = Math.Round(plotH * (1 - (double)k / divisions)) + 0.5;
             dc.DrawLine(gridPen, new Point(0, y), new Point(plotW, y));
-            var label = new FormattedText(value.ToString(YFormat, CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 10, secondary, ppd);
+            var label = new FormattedText(value.ToString(YFormat, CultureInfo.InvariantCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 10, secondary, ppd);
             // Tall charts centre each label on its gridline. The short chart is too tight for that: its top label
             // is clamped to just below the top gridline, and its bottom label is lifted to just above the bottom one.
             double labelY = Math.Clamp(y - label.Height / 2, 0, h - label.Height);

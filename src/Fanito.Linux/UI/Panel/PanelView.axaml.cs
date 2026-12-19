@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -331,7 +332,7 @@ public partial class PanelView : UserControl
     private string DescribeHover(HistoryPoint point)
     {
         var sample = point.Values;
-        var parts = new List<string> { point.Time.ToString("HH:mm:ss") };
+        var parts = new List<string> { point.Time.ToString("HH:mm:ss", CultureInfo.CurrentCulture) };
         if (sample.CpuTemp is float cpu)
             parts.Add("CPU " + PanelFormat.Temp(cpu, Fahrenheit));
         if (sample.GpuTemp is float gpu)
@@ -450,7 +451,8 @@ public partial class PanelView : UserControl
         FanChartSection.IsVisible = rpmFans.Count > 0;
         if (rpmFans.Count > 0)
         {
-            // 历史里只有每路风扇的百分比（hwmon 的 pwm 值），纵轴就按 0–100% 画。
+            // 历史里 FanValues 统一是每路风扇的百分比（LinuxSensorSource 把 hwmon 的 pwmN 折算成 0–100），
+            // 纵轴按 0–100% 画；RPM 只在风扇行的读数里出现。
             FanChart.MinY = 0;
             FanChart.MaxY = 100;
             FanChart.Series = rpmFans

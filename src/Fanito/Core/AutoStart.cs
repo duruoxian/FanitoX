@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace Fanito.Core;
@@ -9,15 +10,89 @@ public static class AutoStart
 {
     private const string TaskName = "Fanito";
 
-    /// <summary>Uses a scheduled task because the app needs to start elevated without a UAC prompt.</summary>
-    public static bool IsEnabled() => Run($"/Query /TN {TaskName}") == 0;
+    /// <summary>Why the last <see cref="Set"/> call failed, for the message the user gets.</summary>
+    public static string? LastFailure { get; private set; }
 
+    /// <summary>
+    /// True when the task exists, is enabled, and still points at this executable. Only the exit code was
+    /// checked before, so a copy of the app run from a different folder reported "enabled" for the old one.
+    /// </summary>
+    public static bool IsEnabled()
+    {
+        var (ok, output) = Run($"/Query /TN {TaskName} /XML");
+        if (!ok)
+            return false;
+        try
+        {
+            var xml = XDocument.Parse(output);
+            string? command = xml.Descendants().FirstOrDefault(e => e.Name.LocalName == "Command")?.Value?.Trim().Trim('"');
+            string? enabled = xml.Descendants().FirstOrDefault(e => e.Name.LocalName == "Enabled")?.Value;
+            if (enabled is not null && !string.Equals(enabled.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                return false;
+            string? exe = Environment.ProcessPath;
+            return exe is not null && command is not null && string.Equals(Path.GetFullPath(command), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            App.Log("autostart: cannot parse the task: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Creates or removes the scheduled task. Removing a task that is already gone is success, not a failure:
+    /// schtasks exits non-zero for "the file cannot be found" exactly like it does for "access denied".
+    /// </summary>
     public static bool Set(bool enable)
-        => Run(enable
-            ? $"/Create /TN {TaskName} /TR \"{Environment.ProcessPath}\" /SC ONLOGON /RL HIGHEST /F"
-            : $"/Delete /TN {TaskName} /F") == 0;
+    {
+        LastFailure = null;
+        if (enable)
+        {
+            string exe = Environment.ProcessPath ?? "";
+            var (ok, output) = Run($"/Create /TN {TaskName} /TR \"{exe}\" /SC ONLOGON /RL HIGHEST /F");
+            if (!ok)
+                LastFailure = FirstLine(output) ?? "创建计划任务失败。";
+            return ok;
+        }
 
-    private static int Run(string args)
+        var query = Run($"/Query /TN {TaskName}");
+        if (!query.Ok)
+        {
+            // "Not found" and "access denied" both exit non-zero. Only the second one is a real failure:
+            // deleting a task that is already gone must not be reported as an error.
+            if (LooksLikeAccessDenied(query.Output))
+            {
+                LastFailure = FirstLine(query.Output) ?? "没有权限删除计划任务。";
+                return false;
+            }
+
+            return true;
+        }
+
+        var (deleted, deleteOutput) = Run($"/Delete /TN {TaskName} /F");
+        if (!deleted)
+            LastFailure = FirstLine(deleteOutput) ?? "删除计划任务失败。";
+        return deleted;
+    }
+
+    private static string? FirstLine(string output)
+    {
+        string? line = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).FirstOrDefault(x => x.Length > 0);
+        return line is null ? null : line.Length > 160 ? line[..160] : line;
+    }
+
+    /// <summary>schtasks reports a missing task and a denied one with the same exit code; the text still differs.</summary>
+    private static bool LooksLikeAccessDenied(string output)
+        => output.Contains("denied", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("拒绝访问", StringComparison.Ordinal)
+            || output.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Runs schtasks with both output pipes drained and a hard timeout: neither a full pipe buffer nor a
+    /// hung task can block the caller forever, and a timeout is reported as a failure instead of throwing
+    /// from ExitCode.
+    /// </summary>
+    private static (bool Ok, string Output) Run(string args)
     {
         try
         {
@@ -29,13 +104,27 @@ public static class AutoStart
                 RedirectStandardError = true,
             });
             if (process is null)
-                return -1;
-            process.WaitForExit(15000);
-            return process.ExitCode;
+                return (false, "");
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(15000))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                }
+
+                return (false, "schtasks 超时");
+            }
+
+            return (process.ExitCode == 0, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
         }
-        catch
+        catch (Exception ex)
         {
-            return -1;
+            return (false, ex.Message);
         }
     }
 }

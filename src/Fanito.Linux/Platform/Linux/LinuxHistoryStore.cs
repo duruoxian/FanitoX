@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Fanito.Core;
-using IOPath = System.IO.Path;
 
 namespace Fanito.Platform.Linux;
 
 /// <summary>
-/// 历史镜像到 ~/.local/share/fanito/history.json（XDG_DATA_HOME 存在时优先用它的 fanito 子目录）。
-/// 内存里只保留最近 N 个采样点（默认 1800 = 1 小时 @ 2 秒），落盘先写同目录临时文件再 rename 覆盖，
-/// 中途被杀掉也不会留下半个 JSON。读盘/写盘失败一律吞掉：历史是展示用数据，不能拖垮进程。
+/// 历史镜像到 AppPaths.HistoryFile（$XDG_STATE_HOME/fanito/thermal-history.json）。
+/// 内存里只保留最近 N 个采样点（默认 1800 = 1 小时 @ 2 秒），落盘走 AtomicFile：
+/// 同目录临时文件（pid + Guid）→ Flush(flushToDisk) → rename 覆盖 → fsync 目录，权限 0600。
+/// 中途被杀掉也不会留下半个 JSON，且两个进程同时落盘也不会争同一个 .tmp。
+/// 读盘失败一律吞掉：历史是展示用数据，不能拖垮进程。
 /// </summary>
 public sealed class LinuxHistoryStore : IHistoryStore
 {
@@ -29,6 +30,11 @@ public sealed class LinuxHistoryStore : IHistoryStore
     {
     }
 
+    public LinuxHistoryStore(AppPaths paths)
+        : this(paths.HistoryFile, DefaultCapacity)
+    {
+    }
+
     /// <summary>path 传 null 表示只保留内存窗口、不落盘，与演示模式的 NullHistoryStore 语义一致。</summary>
     public LinuxHistoryStore(string? path, int capacity = DefaultCapacity)
     {
@@ -39,22 +45,8 @@ public sealed class LinuxHistoryStore : IHistoryStore
         Load();
     }
 
-    /// <summary>~/.local/share/fanito/history.json；HOME 缺失时退回 UserProfile。</summary>
-    public static string DefaultPath
-    {
-        get
-        {
-            var home = Environment.GetEnvironmentVariable("HOME");
-            if (string.IsNullOrWhiteSpace(home))
-                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-            var data = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
-            if (string.IsNullOrWhiteSpace(data))
-                data = IOPath.Combine(home, ".local", "share");
-
-            return IOPath.Combine(data, "fanito", "history.json");
-        }
-    }
+    /// <summary>与 AppPaths 保持同一个定义，避免出现两套历史路径。</summary>
+    public static string DefaultPath => AppPaths.ForCurrentUser().HistoryFile;
 
     public string? Path { get; }
 
@@ -168,10 +160,6 @@ public sealed class LinuxHistoryStore : IHistoryStore
         if (path is null)
             return;
 
-        var temp = IOPath.Combine(
-            IOPath.GetDirectoryName(path) ?? ".",
-            IOPath.GetFileName(path) + ".tmp");
-
         try
         {
             List<SensorSnapshot> copy;
@@ -180,24 +168,20 @@ public sealed class LinuxHistoryStore : IHistoryStore
                 copy = Downsample();
             }
 
-            var directory = IOPath.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-
             var json = JsonSerializer.Serialize(copy);
-            File.WriteAllText(temp, json);
-            File.Move(temp, path, overwrite: true);
+            // 历史是展示数据，仍然给 0600：同机其他用户没有理由读你的温度曲线。
+            AtomicFile.Write(
+                path,
+                System.Text.Encoding.UTF8.GetBytes(json),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
-        catch
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or NotSupportedException
+                                      or ArgumentException
+                                      or System.Security.SecurityException)
         {
-            try
-            {
-                if (File.Exists(temp))
-                    File.Delete(temp);
-            }
-            catch
-            {
-            }
+            // 历史落盘失败不影响采集与控制。
         }
     }
 

@@ -16,6 +16,8 @@ public sealed record ProcInfo(string Name, float Percent);
 public sealed class Sample
 {
     public DateTime Time { get; set; }
+    /// <summary>An empty sample that only breaks the line where the machine was suspended or restarted.</summary>
+    public bool IsGap { get; set; }
     public float? CpuTemp { get; set; }
     public float? GpuTemp { get; set; }
     public float? SsdTemp { get; set; }
@@ -40,7 +42,14 @@ public sealed class Sample
     public bool OnAc { get; set; }
     public float? BatteryPowerW { get; set; }
     public float? TotalPowerW { get; set; }
+    /// <summary>
+    /// One value per fan, in the order of <see cref="Snapshot.Fans"/>: RPM when the fan reports a speed and
+    /// percent for fans that only expose a duty cycle (GPU fans). <see cref="FanValuesArePercent"/> says which.
+    /// </summary>
     public float[] FanValues { get; set; } = Array.Empty<float>();
+
+    /// <summary>True for a FanValues entry that is a percent rather than an RPM.</summary>
+    public bool[] FanValuesArePercent { get; set; } = Array.Empty<bool>();
 }
 
 public sealed class Snapshot
@@ -54,6 +63,10 @@ public sealed class Snapshot
     public string CpuName { get; init; } = "";
     public string GpuName { get; init; } = "";
     public string? SensorError { get; init; }
+    /// <summary>A failed HP fan mailbox write / speed read; shown to the user rather than only logged.</summary>
+    public string? FanError { get; init; }
     public string? FanNote { get; init; }
+    /// <summary>The sensor backend is still being opened on a background thread.</summary>
+    public bool Initializing { get; init; }
     public bool HasControllableFan => Fans.Any(f => f.Controllable);
 }

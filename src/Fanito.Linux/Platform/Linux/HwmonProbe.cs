@@ -167,32 +167,9 @@ public static class HwmonProbe
 
     private static bool CanWrite(string path)
     {
-        if (OperatingSystem.IsWindows())
-            return CanOpenForWrite(path);
-
-        try
-        {
-            var mode = File.GetUnixFileMode(path);
-            return (mode & (UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>非 Unix 平台（开发机上的 Windows）用打开方式判定，仅用于 --probe 输出。</summary>
-    private static bool CanOpenForWrite(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
+        // 「当前用户能否写」必须按实际打开判定：sysfs 属性是 0644 root:root，
+        // 只看 owner-write 位会把所有普通用户都报成可写。
+        return PwmChannel.IsWritableFile(path);
     }
 
     private static int CompareHwmonNames(string? a, string? b)
@@ -220,13 +197,24 @@ public static class HwmonProbe
 /// <summary>sysfs/procfs 文本读取。所有失败都返回 null，绝不向调用方抛异常。</summary>
 internal static class Sysfs
 {
-    public static string? Text(string path)
+    /// <summary>单个属性/伪文件的读取上限。sysfs 值都很短，读不满说明来源不对，直接截断。</summary>
+    private const int MaxBytes = 512;
+
+    public static string? Text(string path, int maxBytes = MaxBytes)
     {
         try
         {
-            if (!File.Exists(path))
+            if (UnixIdentity.IsSymbolicLink(path) || !File.Exists(path))
                 return null;
-            var text = File.ReadAllText(path).Trim();
+
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
+            var buffer = new byte[Math.Clamp(maxBytes, 16, 4096)];
+            int read = stream.Read(buffer, 0, buffer.Length);
+            if (read <= 0)
+                return null;
+
+            var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read).Trim();
             return text.Length == 0 ? null : text;
         }
         catch

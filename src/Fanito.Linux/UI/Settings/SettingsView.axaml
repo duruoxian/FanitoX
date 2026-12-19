@@ -214,6 +214,15 @@
                      Classes="CardHint"
                      Text="正在检测其它风扇管理程序…" />
 
+          <StackPanel Spacing="3">
+            <TextBlock Classes="FieldLabel" Text="hwmon 路径" />
+            <TextBox x:Name="HwmonPathInput"
+                     Watermark="/sys/class/hwmon/hwmonN，留空自动探测 HP hwmon"
+                     TextChanged="OnHwmonPathChanged" />
+            <TextBlock Classes="CardHint"
+                       Text="只接受 /sys 下的真实目录；改动保存后，下次启动用于探测 pwm 通道。" />
+          </StackPanel>
+
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="RefreshFansButton" Classes="Ghost" Content="刷新状态" Click="OnRefreshFans" />
           </StackPanel>

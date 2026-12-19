@@ -29,7 +29,8 @@ public sealed class LinuxFanController : IFanController, IDisposable
     private PlatformProfileChannel? _profile;
     private string _backend = "none";
     private string? _configuredPath;
-    private string? _readOnlyReason;
+    private string? _hwmonReadOnlyReason;
+    private string? _profileReadOnlyReason;
     private bool _profileUsedForWrite;
     private bool _profileApplied;
     private string? _appliedProfile;
@@ -97,7 +98,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
         get
         {
             lock (_sync)
-                return _readOnlyReason;
+                return CurrentReadOnlyReasonLocked();
         }
     }
 
@@ -122,7 +123,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
             {
                 int? enable = _channels.Count > 0 ? _channels[0].ReadEnable() : null;
                 bool writable = IsWritableLocked();
-                string reason = _readOnlyReason
+                string reason = CurrentReadOnlyReasonLocked()
                     ?? (writable ? "可写" : "只读：没有可写的 pwm1 或 platform_profile");
 
                 return new FanControllerState(
@@ -142,47 +143,53 @@ public sealed class LinuxFanController : IFanController, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        lock (_sync)
+        // sysfs 读在慢速传感器（I2C/USB hwmon）上可能几十毫秒；放到线程池，别卡 UI 线程。
+        return Task.Run<IReadOnlyList<FanState>>(() =>
         {
-            var fans = new List<FanState>();
-            bool writable = IsWritableLocked();
-            int? enable = null;
+            cancellationToken.ThrowIfCancellationRequested();
 
-            foreach (var channel in _channels)
+            lock (_sync)
             {
-                var reading = channel.Read();
-                enable ??= reading.Enable;
+                var fans = new List<FanState>();
+                bool writable = IsWritableLocked();
+                int? enable = null;
 
-                fans.Add(new FanState(
-                    channel.Id,
-                    channel.DisplayName,
-                    reading.Rpm,
-                    reading.Percent,
-                    writable && channel.CanControl,
-                    reading.Enable == PwmChannel.EnableManual));
+                foreach (var channel in _channels)
+                {
+                    var reading = channel.Read();
+                    enable ??= reading.Enable;
+
+                    fans.Add(new FanState(
+                        channel.Id,
+                        channel.DisplayName,
+                        reading.Rpm,
+                        reading.Percent,
+                        writable && channel.CanControl,
+                        reading.Enable == PwmChannel.EnableManual));
+                }
+
+                if (enable is int rawEnable)
+                    _manual = rawEnable == PwmChannel.EnableManual;
+
+                // 只有 hwmon 完全不可写、或压根没有 pwm 时，才把固件策略作为一路“风扇”展示。
+                if (_profile is not null && (_profileUsedForWrite || _channels.Count == 0))
+                {
+                    string? current = _profile.CurrentProfile;
+                    string name = string.IsNullOrWhiteSpace(current)
+                        ? "固件风扇策略"
+                        : $"固件风扇策略（{current}）";
+                    fans.Add(new FanState(
+                        "acpi:platform_profile",
+                        name,
+                        null,
+                        ProfilePercent(current),
+                        writable && _profile.CanWrite,
+                        false));
+                }
+
+                return fans;
             }
-
-            if (enable is int rawEnable)
-                _manual = rawEnable == PwmChannel.EnableManual;
-
-            // 只有 hwmon 完全不可写、或压根没有 pwm 时，才把固件策略作为一路“风扇”展示。
-            if (_profile is not null && (_profileUsedForWrite || _channels.Count == 0))
-            {
-                string? current = _profile.CurrentProfile;
-                string name = string.IsNullOrWhiteSpace(current)
-                    ? "固件风扇策略"
-                    : $"固件风扇策略（{current}）";
-                fans.Add(new FanState(
-                    "acpi:platform_profile",
-                    name,
-                    null,
-                    ProfilePercent(current),
-                    writable && _profile.CanWrite,
-                    false));
-            }
-
-            return Task.FromResult<IReadOnlyList<FanState>>(fans);
-        }
+        }, cancellationToken);
     }
 
     public Task ApplyModeAsync(FanMode mode, CancellationToken cancellationToken = default)
@@ -200,8 +207,8 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
             }
 
-            if (_readOnlyReason is not null)
-                return Task.CompletedTask;
+            // 上次的只读可能来自挂起恢复/属性短暂消失；每次真正要写之前重新探测。
+            ReProbeWritable();
 
             if (HasWritableHwmon())
             {
@@ -212,7 +219,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
             }
 
-            if (_profile is { CanWrite: true })
+            if (_profile is { CanWrite: true } && _profileReadOnlyReason is null)
             {
                 _profileUsedForWrite = true;
                 if (TryWriteProfile(ProfileForMode(mode)))
@@ -221,7 +228,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
             }
 
-            SetReadOnly("只读：没有可写的 pwm1 或 platform_profile，需要 udev 规则或 root");
+            SetBackendReadOnly("只读：没有可写的 pwm1 或 platform_profile，需要 udev 规则或 root");
         }
 
         return Task.CompletedTask;
@@ -239,8 +246,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
 
             _manualPercent = clamped;
 
-            if (_readOnlyReason is not null)
-                return Task.CompletedTask;
+            ReProbeWritable();
 
             if (HasWritableHwmon())
             {
@@ -250,7 +256,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
             }
 
-            if (_profile is { CanWrite: true })
+            if (_profile is { CanWrite: true } && _profileReadOnlyReason is null)
             {
                 _profileUsedForWrite = true;
                 if (TryWriteProfile(ProfileForPercent(clamped)))
@@ -259,7 +265,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
                 return Task.CompletedTask;
             }
 
-            SetReadOnly("只读：没有可写的 pwm1 或 platform_profile，需要 udev 规则或 root");
+            SetBackendReadOnly("只读：没有可写的 pwm1 或 platform_profile，需要 udev 规则或 root");
         }
 
         return Task.CompletedTask;
@@ -312,7 +318,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
         {
             chosen = ResolveExplicit(_configuredPath!);
             if (chosen is null)
-                _notes.Add($"设置中的 hwmon 路径不可用：{_configuredPath}，已回退自动探测");
+                _notes.Add($"指定的 hwmon 路径不可用或不在 /sys 下：{_configuredPath}，已回退自动探测");
         }
 
         chosen ??= AutoDetectHp(HwmonRoot);
@@ -338,7 +344,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
             }
             else if (writable == 0)
             {
-                SetReadOnly(
+                SetHwmonReadOnly(
                     $"只读：{_channels[0].Directory}/pwm1 或 pwm1_enable 不可写，需要 udev 规则或 root");
             }
         }
@@ -348,20 +354,20 @@ public sealed class LinuxFanController : IFanController, IDisposable
             _backend = "platform_profile";
             _profileUsedForWrite = true;
             if (!_profile.CanWrite)
-                SetReadOnly($"只读：{ProfilePath} 不可写，需要 udev 规则或 root");
+                SetProfileReadOnly($"只读：{ProfilePath} 不可写，需要 udev 规则或 root");
         }
 
         if (_channels.Count == 0 && _profile is null)
         {
             _backend = "none";
-            SetReadOnly(
+            SetBackendReadOnly(
                 "只读：未找到 HP hwmon 的 pwm1/pwm1_enable，也没有 /sys/firmware/acpi/platform_profile");
         }
 
         _manual = _channels.Count > 0 && _channels[0].ReadEnable() == PwmChannel.EnableManual;
 
         Log($"backend={_backend}, dir={HwmonDirectory ?? "-"}, channels={_channels.Count}, " +
-            $"writable={IsWritableLocked()}, reason={_readOnlyReason ?? "none"}");
+            $"writable={IsWritableLocked()}, reason={CurrentReadOnlyReasonLocked() ?? "none"}");
     }
 
     private void BuildChannels(string directory)
@@ -371,8 +377,9 @@ public sealed class LinuxFanController : IFanController, IDisposable
         for (int index = 1; index <= 16; index++)
         {
             string pwm = Path.Combine(directory, $"pwm{index}");
+            // 跳号驱动（只有 pwm1 / pwm3）不能在第 2 路就收工，否则第 3 路永远丢失。
             if (!File.Exists(pwm))
-                break;
+                continue;
 
             var channel = new PwmChannel(directory, name, index);
             channel.ProbeWritable();
@@ -381,16 +388,19 @@ public sealed class LinuxFanController : IFanController, IDisposable
     }
 
     private bool HasWritableHwmon()
-        => _readOnlyReason is null && _channels.Any(c => c.CanControl);
+        => _hwmonReadOnlyReason is null && _channels.Any(c => c.CanControl);
 
     private bool IsWritableLocked()
     {
-        if (_readOnlyReason is not null)
-            return false;
-        if (_channels.Any(c => c.CanControl))
+        if (HasWritableHwmon())
             return true;
-        return _profile is { CanWrite: true } && _profileUsedForWrite;
+
+        return _profileReadOnlyReason is null && _profile is { CanWrite: true } && _profileUsedForWrite;
     }
+
+    /// <summary>两套后端各自记住只读原因，platform_profile 失败不会连带锁死本来可写的 hwmon。</summary>
+    private string? CurrentReadOnlyReasonLocked()
+        => _hwmonReadOnlyReason ?? _profileReadOnlyReason;
 
     private bool ReadManualLocked()
     {
@@ -401,10 +411,14 @@ public sealed class LinuxFanController : IFanController, IDisposable
         return enable == PwmChannel.EnableManual;
     }
 
-    /// <summary>先切 pwm1_enable=1，再写每一路可写 pwmN。任一失败就整机降为只读并尝试交还自动。</summary>
+    /// <summary>
+    /// 每一路先切 pwm1_enable=1，再立刻写 pwmN；任一步失败就把已经切过去的通道交还自动。
+    /// 不能先把所有 enable 都写成 1 再统一写 pwm：中途失败会让风扇停在「手动 + 上一手 pwm」，
+    /// 可能正好是 0 或很小的值。
+    /// </summary>
     private bool TryWriteManual(int percent)
     {
-        if (_readOnlyReason is not null)
+        if (_hwmonReadOnlyReason is not null)
             return false;
 
         if (_manual && _appliedPercent == percent && ReadManualLocked())
@@ -413,31 +427,27 @@ public sealed class LinuxFanController : IFanController, IDisposable
         var targets = _channels.Where(c => c.CanControl).ToList();
         if (targets.Count == 0)
         {
-            SetReadOnly($"只读：{_channels[0].Directory} 没有可写的 pwm，需要 udev 规则或 root");
+            SetHwmonReadOnly($"只读：{_channels[0].Directory} 没有可写的 pwm，需要 udev 规则或 root");
             return false;
         }
 
+        int raw = PwmChannel.ScalePercent(percent);
         var seenEnable = new HashSet<string>(StringComparer.Ordinal);
         foreach (var channel in targets)
         {
-            if (!seenEnable.Add(channel.EnablePath))
-                continue;
-
-            if (!channel.TryWriteEnable(PwmChannel.EnableManual, out string? error))
+            if (seenEnable.Add(channel.EnablePath)
+                && !channel.TryWriteEnable(PwmChannel.EnableManual, out string? enableError))
             {
-                SetReadOnly(
-                    $"只读：写入 {channel.EnablePath} 失败：{error}，需要 udev 规则或 root");
+                SetHwmonReadOnly(
+                    $"只读：写入 {channel.EnablePath} 失败：{enableError}，需要 udev 规则或 root");
+                TryReleaseEnable(targets);
                 return false;
             }
-        }
 
-        int raw = PwmChannel.ScalePercent(percent);
-        foreach (var channel in targets)
-        {
-            if (!channel.TryWritePwm(raw, out string? error))
+            if (!channel.TryWritePwm(raw, out string? pwmError))
             {
-                SetReadOnly(
-                    $"只读：写入 {channel.PwmPath} 失败：{error}，需要 udev 规则或 root");
+                SetHwmonReadOnly(
+                    $"只读：写入 {channel.PwmPath} 失败：{pwmError}，需要 udev 规则或 root");
                 TryReleaseEnable(targets);
                 return false;
             }
@@ -477,17 +487,19 @@ public sealed class LinuxFanController : IFanController, IDisposable
 
                 if (!channel.TryWriteEnable(PwmChannel.EnableAutomatic, out string? error))
                 {
-                    SetReadOnly(
+                    SetHwmonReadOnly(
                         $"只读：交还 {channel.EnablePath}=2 失败：{error}，需要 udev 规则或 root");
                 }
             }
 
             if (_profileApplied && _profile is { CanWrite: true })
             {
-                string? profile = _profile.Pick("balanced", "quiet", "performance");
+                // 恢复启动时读到的档位，而不是一律写成 balanced；
+                // 用户原本是 performance / quiet 的机器退出后不该被改档。
+                string? profile = _profile.PreferredReleaseProfile();
                 if (!_profile.TryWrite(profile, out string? error))
                 {
-                    SetReadOnly(
+                    SetProfileReadOnly(
                         $"只读：交还 {ProfilePath} 失败：{error}，需要 udev 规则或 root");
                 }
             }
@@ -502,7 +514,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
 
     private bool TryWriteProfile(string? profile)
     {
-        if (_readOnlyReason is not null || _profile is null || !_profile.CanWrite)
+        if (_profileReadOnlyReason is not null || _profile is null || !_profile.CanWrite)
             return false;
 
         if (_profileApplied && string.Equals(_appliedProfile, profile, StringComparison.Ordinal))
@@ -510,7 +522,7 @@ public sealed class LinuxFanController : IFanController, IDisposable
 
         if (!_profile.TryWrite(profile, out string? error))
         {
-            SetReadOnly(
+            SetProfileReadOnly(
                 $"只读：写入 {ProfilePath} 失败：{error}，需要 udev 规则或 root");
             return false;
         }
@@ -563,18 +575,69 @@ public sealed class LinuxFanController : IFanController, IDisposable
         };
     }
 
-    private void SetReadOnly(string reason)
+    private void SetHwmonReadOnly(string reason)
     {
-        if (_readOnlyReason is not null)
+        if (_hwmonReadOnlyReason is not null)
             return;
 
-        _readOnlyReason = reason;
-        Log("read-only: " + reason);
+        _hwmonReadOnlyReason = reason;
+        Log("read-only(hwmon): " + reason);
+    }
+
+    private void SetProfileReadOnly(string reason)
+    {
+        if (_profileReadOnlyReason is not null)
+            return;
+
+        _profileReadOnlyReason = reason;
+        Log("read-only(platform_profile): " + reason);
+    }
+
+    /// <summary>两边都不可写时才同时记两条；任何一边恢复可写都不会再被另一边的失败拖住。</summary>
+    private void SetBackendReadOnly(string reason)
+    {
+        SetHwmonReadOnly(reason);
+        SetProfileReadOnly(reason);
+    }
+
+    /// <summary>
+    /// 写之前重新探测一次权限（挂起恢复、驱动重载后属性可能短暂消失）。
+    /// 之前判定只读的通道一旦重新可写就解除对应原因，不必重启进程。
+    /// </summary>
+    private void ReProbeWritable()
+    {
+        bool recovered = false;
+
+        foreach (var channel in _channels)
+        {
+            bool before = channel.CanControl;
+            channel.ProbeWritable();
+            if (!before && channel.CanControl)
+                recovered = true;
+        }
+
+        if (_profile is not null)
+        {
+            bool before = _profile.CanWrite;
+            _profile.ProbeWritable();
+            if (!before && _profile.CanWrite)
+                recovered = true;
+        }
+
+        if (_channels.Any(c => c.CanControl))
+            _hwmonReadOnlyReason = null;
+
+        if (_profile is { CanWrite: true })
+            _profileReadOnlyReason = null;
+
+        if (recovered)
+            Log("writable 重新探测成功，已解除只读");
     }
 
     /// <summary>
     /// 显式路径可以是 hwmon 目录、pwm1 文件，也可以是 /sys/class/hwmon 这类父目录。
-    /// 显式路径不强制要求 name 是 HP，方便用户接自己的 hwmon 驱动。
+    /// 显式路径不强制要求 name 是 HP，方便用户接自己的 hwmon 驱动；
+    /// 但 Linux 上必须是 /sys 下的真实目录（不是符号链接），否则自制 FIFO/设备会把构造卡死。
     /// </summary>
     private static string? ResolveExplicit(string raw)
     {
@@ -583,6 +646,9 @@ public sealed class LinuxFanController : IFanController, IDisposable
             path = Path.GetDirectoryName(path) ?? path;
 
         if (!Directory.Exists(path))
+            return null;
+
+        if (OperatingSystem.IsLinux() && (!UnixIdentity.IsSysfsPath(path) || UnixIdentity.IsSymbolicLink(path)))
             return null;
 
         if (HasPwm(path))
@@ -656,14 +722,17 @@ public sealed class LinuxFanController : IFanController, IDisposable
             if (!File.Exists(paths.SettingsFile))
                 return null;
 
-            using var document = JsonDocument.Parse(File.ReadAllText(paths.SettingsFile));
+            // 正式键是 AppSettings.HwmonPath（设置页保存时写出）；FanHwmonPath 是早期手写键。
+            // 这里只解析、不调用 AppSettings.Load：后者会把损坏文件改名留档，
+            // 那是设置存储的职责，控制器在它之前构造时不能把用户的错误提示抢掉。
+            using var document = JsonDocument.Parse(File.ReadAllBytes(paths.SettingsFile));
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return null;
 
             foreach (var property in document.RootElement.EnumerateObject())
             {
-                if (!property.Name.Equals("FanHwmonPath", StringComparison.OrdinalIgnoreCase)
-                    && !property.Name.Equals("HwmonPath", StringComparison.OrdinalIgnoreCase))
+                if (!property.Name.Equals("HwmonPath", StringComparison.OrdinalIgnoreCase)
+                    && !property.Name.Equals("FanHwmonPath", StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 if (property.Value.ValueKind != JsonValueKind.String)

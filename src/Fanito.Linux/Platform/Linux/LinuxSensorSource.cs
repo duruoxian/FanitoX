@@ -20,13 +20,30 @@ public sealed class LinuxSensorSource : ISensorSource
     private const string CpufreqRoot = "/sys/devices/system/cpu/cpu0/cpufreq";
     private const string RaplRoot = "/sys/class/powercap/intel-rapl:0";
     private const string PowerSupplyRoot = "/sys/class/power_supply";
+    private const string ProcNetDev = "/proc/net/dev";
+    private const string ProcDiskStats = "/proc/diskstats";
+    private const string DrmRoot = "/sys/class/drm";
+    private const string BlockRoot = "/sys/block";
 
     private const double Micro = 1_000_000.0;
+    private const double SectorBytes = 512.0;
 
     // /proc/stat 差分状态。构造时先取一次基线，第一次 ReadAsync 就能给出负载。
     private long _lastIdleTicks;
     private long _lastTotalTicks;
     private bool _cpuPrimed;
+
+    // /proc/net/dev 差分状态（所有非 lo 接口求和）。
+    private long _lastNetRx;
+    private long _lastNetTx;
+    private long _lastNetTick;
+    private bool _netPrimed;
+
+    // /proc/diskstats 差分状态（只统计 /sys/block 里的整盘，不含分区）。
+    private long _lastDiskReadSectors;
+    private long _lastDiskWriteSectors;
+    private long _lastDiskTick;
+    private bool _diskPrimed;
 
     // RAPL 差分状态。Stopwatch 是单调时钟，不受系统时间调整影响。
     private long? _lastEnergyUj;
@@ -49,6 +66,14 @@ public sealed class LinuxSensorSource : ISensorSource
 
     /// <summary>/proc/meminfo 的 MemTotal（GB）。SensorSnapshot 只带已用量，总量由这里暴露给组合根。</summary>
     public double MemTotalGb { get; private set; }
+
+    /// <summary>根文件系统总量/可用量（GB）。面板的存储卡用它，不单独再读一遍。</summary>
+    public double DiskTotalGb { get; private set; }
+
+    public double DiskFreeGb { get; private set; }
+
+    /// <summary>根文件系统设备名；读不到时为 null。</summary>
+    public string? RootDevice { get; private set; }
 
     public Task<SensorSnapshot> ReadAsync(CancellationToken cancellationToken = default)
     {
@@ -84,6 +109,8 @@ public sealed class LinuxSensorSource : ISensorSource
             var gpu = ReadGpu(hwmon);
             snapshot.GpuTemp = gpu.Temp;
             snapshot.GpuPowerW = gpu.Power;
+            snapshot.GpuLoad = ReadGpuLoad();
+            snapshot.GpuClockMhz = ReadGpuClockMhz();
         }
         catch
         {
@@ -123,7 +150,24 @@ public sealed class LinuxSensorSource : ISensorSource
 
         try
         {
-            snapshot.FanValues = ReadFanRpm(hwmon);
+            snapshot.FanValues = ReadFanPercents(hwmon);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            FillNetwork(snapshot);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            FillDiskIo(snapshot);
+            FillDiskUsage(snapshot);
         }
         catch
         {
@@ -159,6 +203,22 @@ public sealed class LinuxSensorSource : ISensorSource
         try
         {
             ReadRaplWatts();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            FillNetwork(new SensorSnapshot());
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            FillDiskIo(new SensorSnapshot());
         }
         catch
         {
@@ -294,7 +354,9 @@ public sealed class LinuxSensorSource : ISensorSource
         foreach (var (dir, name) in hwmon)
         {
             var lower = name.ToLowerInvariant();
-            if (!lower.Contains("amdgpu") && !lower.Contains("radeon") && !lower.Contains("nouveau"))
+            // Intel 核显（i915 / xe）与 Arc 也走 hwmon；只认独显会把它们当成「独显休眠」。
+            if (!lower.Contains("amdgpu") && !lower.Contains("radeon") && !lower.Contains("nouveau")
+                && !lower.Contains("i915") && !lower.Contains("xe") && !lower.Contains("intel"))
                 continue;
 
             var temp = ReadTempFile(System.IO.Path.Combine(dir, "temp1_input"));
@@ -304,6 +366,57 @@ public sealed class LinuxSensorSource : ISensorSource
         }
 
         return (null, null);
+    }
+
+    /// <summary>GPU 占用：amdgpu/intel 都可能在 /sys/class/drm/cardN/device/gpu_busy_percent。</summary>
+    private static float? ReadGpuLoad()
+    {
+        string[] cards;
+        try
+        {
+            cards = Directory.GetDirectories(DrmRoot, "card*");
+        }
+        catch
+        {
+            return null;
+        }
+
+        Array.Sort(cards, StringComparer.Ordinal);
+        foreach (var card in cards)
+        {
+            var busy = Sysfs.Number(System.IO.Path.Combine(card, "device", "gpu_busy_percent"));
+            if (busy is double value && value >= 0)
+                return (float)Math.Round(Math.Clamp(value, 0, 100), 1);
+        }
+
+        return null;
+    }
+
+    /// <summary>Intel i915/xe 的实际频率（MHz）；AMD 的 pp_dpm_sclk 是文本表格，这里不解析。</summary>
+    private static float? ReadGpuClockMhz()
+    {
+        string[] cards;
+        try
+        {
+            cards = Directory.GetDirectories(DrmRoot, "card*");
+        }
+        catch
+        {
+            return null;
+        }
+
+        Array.Sort(cards, StringComparer.Ordinal);
+        foreach (var card in cards)
+        {
+            foreach (var file in new[] { "gt_cur_freq_mhz", "gt0/gt_cur_freq_mhz", "gt/gt0/rps/cur_freq_mhz" })
+            {
+                var mhz = Sysfs.Number(System.IO.Path.Combine(card, "device", file));
+                if (mhz is double value && value > 0)
+                    return (float)Math.Round(value, 0);
+            }
+        }
+
+        return null;
     }
 
     private static float? ReadDiskTemperature(IReadOnlyList<(string Path, string Name)> hwmon)
@@ -613,13 +726,188 @@ public sealed class LinuxSensorSource : ISensorSource
         return null;
     }
 
+    // ---- 网络 / 磁盘 -----------------------------------------------------
+
+    private void FillNetwork(SensorSnapshot snapshot)
+    {
+        if (!TryReadNetCounters(out long rx, out long tx))
+            return;
+
+        long tick = Stopwatch.GetTimestamp();
+        if (_netPrimed && tick > _lastNetTick && rx >= _lastNetRx && tx >= _lastNetTx)
+        {
+            double seconds = (tick - _lastNetTick) / (double)Stopwatch.Frequency;
+            if (seconds > 0.0005)
+            {
+                snapshot.NetDownBps = Math.Max(0.0, (rx - _lastNetRx) / seconds);
+                snapshot.NetUpBps = Math.Max(0.0, (tx - _lastNetTx) / seconds);
+            }
+        }
+
+        _lastNetRx = rx;
+        _lastNetTx = tx;
+        _lastNetTick = tick;
+        _netPrimed = true;
+    }
+
+    /// <summary>所有非 lo 接口的累计字节数（rx, tx）。</summary>
+    private static bool TryReadNetCounters(out long rx, out long tx)
+    {
+        rx = 0;
+        tx = 0;
+        bool any = false;
+        try
+        {
+            foreach (var line in File.ReadLines(ProcNetDev))
+            {
+                int colon = line.IndexOf(':');
+                if (colon < 0)
+                    continue;
+
+                var iface = line[..colon].Trim();
+                if (iface.Length == 0 || iface == "lo")
+                    continue;
+
+                var parts = line[(colon + 1)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 9)
+                    continue;
+
+                if (!long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var inBytes)
+                    || !long.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out var outBytes))
+                    continue;
+
+                rx += inBytes;
+                tx += outBytes;
+                any = true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return any;
+    }
+
+    private void FillDiskIo(SensorSnapshot snapshot)
+    {
+        if (!TryReadDiskSectors(out long readSectors, out long writtenSectors))
+            return;
+
+        long tick = Stopwatch.GetTimestamp();
+        if (_diskPrimed && tick > _lastDiskTick
+            && readSectors >= _lastDiskReadSectors && writtenSectors >= _lastDiskWriteSectors)
+        {
+            double seconds = (tick - _lastDiskTick) / (double)Stopwatch.Frequency;
+            if (seconds > 0.0005)
+            {
+                snapshot.DiskReadBps = Math.Max(0.0, (readSectors - _lastDiskReadSectors) * SectorBytes / seconds);
+                snapshot.DiskWriteBps = Math.Max(0.0, (writtenSectors - _lastDiskWriteSectors) * SectorBytes / seconds);
+            }
+        }
+
+        _lastDiskReadSectors = readSectors;
+        _lastDiskWriteSectors = writtenSectors;
+        _lastDiskTick = tick;
+        _diskPrimed = true;
+    }
+
+    /// <summary>整盘（/sys/block 下的设备）累计读写扇区数，不含分区与 loop/ram。</summary>
+    private static bool TryReadDiskSectors(out long readSectors, out long writtenSectors)
+    {
+        readSectors = 0;
+        writtenSectors = 0;
+
+        var whole = WholeBlockDevices();
+        bool any = false;
+
+        try
+        {
+            foreach (var line in File.ReadLines(ProcDiskStats))
+            {
+                var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 10)
+                    continue;
+
+                var name = parts[2];
+                if (name.StartsWith("loop", StringComparison.Ordinal)
+                    || name.StartsWith("ram", StringComparison.Ordinal)
+                    || name.StartsWith("zram", StringComparison.Ordinal))
+                    continue;
+
+                // /sys/block 读不到时退回「名字不以数字结尾」的启发式，避免把分区算两遍。
+                if (whole.Count > 0 ? !whole.Contains(name) : char.IsAsciiDigit(name[^1]))
+                    continue;
+
+                if (!long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var read)
+                    || !long.TryParse(parts[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out var written))
+                    continue;
+
+                readSectors += read;
+                writtenSectors += written;
+                any = true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return any;
+    }
+
+    private static HashSet<string> WholeBlockDevices()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var directory in Directory.GetDirectories(BlockRoot))
+                result.Add(System.IO.Path.GetFileName(directory));
+        }
+        catch
+        {
+        }
+
+        return result;
+    }
+
+    private void FillDiskUsage(SensorSnapshot snapshot)
+    {
+        try
+        {
+            var drive = new DriveInfo("/");
+            if (!drive.IsReady)
+                return;
+
+            long total = drive.TotalSize;
+            if (total <= 0)
+                return;
+
+            long free = drive.AvailableFreeSpace;
+            DiskTotalGb = Math.Round(total / 1073741824.0, 1);
+            DiskFreeGb = Math.Round(free / 1073741824.0, 1);
+            RootDevice = drive.Name;
+            snapshot.DiskUsedPercent = (float)Math.Round(100.0 * (total - free) / total, 1);
+        }
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or ArgumentException
+                                      or NotSupportedException
+                                      or PlatformNotSupportedException)
+        {
+        }
+    }
+
     // ---- 风扇 -----------------------------------------------------------
 
     /// <summary>
-    /// 收集 hwmon 的 fanN_input（RPM）。HP 的 hwmon 目录（name=hp）排在最前，
-    /// 保证风扇序号与 LinuxFanController 的 pwm 序号一致；其余目录按 hwmon 编号顺序在后。
+    /// 收集每路风扇的百分比（fanN_input 同目录的 pwmN 折算成 0–100）。
+    /// 面板的「风扇 xx%」、风扇图 0–100 纵轴、历史里的 FanValues 都按百分比约定，
+    /// 这里不能塞 RPM（否则 3000 RPM 会被画到 0–100 轴外）。没有 pwm 的通道写 NaN 占位，
+    /// 保持与 fanN_input 的序号对齐，由下游跳过。
+    /// HP 的 hwmon（name=hp）排在最前，保证序号与 LinuxFanController 的 pwm 序号一致。
     /// </summary>
-    private static float[] ReadFanRpm(IReadOnlyList<(string Path, string Name)> hwmon)
+    private static float[] ReadFanPercents(IReadOnlyList<(string Path, string Name)> hwmon)
     {
         if (hwmon.Count == 0)
             return Array.Empty<float>();
@@ -649,9 +937,12 @@ public sealed class LinuxSensorSource : ISensorSource
                 var fileName = System.IO.Path.GetFileName(file);
                 if (!IsFanInput(fileName))
                     continue;
-                var rpm = Sysfs.Integer(file);
-                if (rpm is long speed && speed >= 0)
-                    values.Add(speed);
+
+                long index = FanNumber(file);
+                var raw = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"pwm{index}")) : null;
+                values.Add(raw is long pwm
+                    ? (float)Math.Round(Math.Clamp(pwm, 0, PwmChannel.Maximum) * 100.0 / PwmChannel.Maximum, 1)
+                    : float.NaN);
             }
         }
 

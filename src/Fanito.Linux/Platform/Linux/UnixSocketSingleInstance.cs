@@ -3,27 +3,24 @@ using Fanito.Core;
 namespace Fanito.Platform.Linux;
 
 /// <summary>
-/// $XDG_RUNTIME_DIR/fanito.sock 的 UnixDomainSocket 单实例。
-/// 骨架阶段只声明边界：bind 失败则 connect 转发；陈旧 socket 先试连再删。
+/// 兼容外壳：单实例逻辑在 <see cref="LinuxSingleInstance"/>（lock + UnixDomainSocket + 目录/socket 权限校验）。
+/// 保留这个类名只是为了不打断旧调用点；组合根已经直接使用 LinuxSingleInstance。
 /// </summary>
 public sealed class UnixSocketSingleInstance : ISingleInstance
 {
-    private readonly string _socketPath;
+    private readonly LinuxSingleInstance _inner;
 
-    public UnixSocketSingleInstance(AppPaths paths) => _socketPath = paths.SocketFile;
+    public UnixSocketSingleInstance(AppPaths paths) => _inner = new LinuxSingleInstance(paths);
 
-    public string SocketPath => _socketPath;
+    public UnixSocketSingleInstance(string runtimeDirectory) => _inner = new LinuxSingleInstance(runtimeDirectory);
 
-    public bool TryBecomePrimary()
-        => throw new NotImplementedException("UnixDomainSocket 单实例尚未实现。");
+    public string SocketPath => _inner.SocketPath;
 
-    public bool TrySend(string command)
-        => throw new NotImplementedException("UnixDomainSocket 单实例尚未实现。");
+    public bool TryBecomePrimary() => _inner.TryBecomePrimary();
 
-    public void StartListening(Action<string> onCommand)
-        => throw new NotImplementedException("UnixDomainSocket 单实例尚未实现。");
+    public bool TrySend(string command) => _inner.TrySend(command);
 
-    public void Dispose()
-    {
-    }
+    public void StartListening(Action<string> onCommand) => _inner.StartListening(onCommand);
+
+    public void Dispose() => _inner.Dispose();
 }

@@ -60,6 +60,7 @@ public partial class PanelWindow : Window
     private IReadOnlyList<Sample> _window = Array.Empty<Sample>();
     private FanInfo[] _rowFans = Array.Empty<FanInfo>();
     private StatCard[] _cards = Array.Empty<StatCard>();
+    private int _cardColumns = 3;
     private TimeSpan _range = TimeSpan.FromMinutes(30);
     private DateTime _hiddenAt = DateTime.MinValue;
     private System.Drawing.Point? _anchor;
@@ -205,10 +206,10 @@ public partial class PanelWindow : Window
 
     // ---- fitting the screen --------------------------------------------------------------------------------
 
-    /// <summary>Height the content needs at this width when nothing scrolls, margins included.</summary>
+    /// <summary>Height the content needs at this width when nothing scrolls, margins and the fixed footer included.</summary>
     private double NaturalHeight(double width)
     {
-        return DesiredHeight(ContentRoot, width);
+        return DesiredHeight(LayoutRoot, width);
     }
 
     /// <summary>The first layout whose content fits <paramref name="height"/>; the most compact one if none does.</summary>
@@ -276,7 +277,7 @@ public partial class PanelWindow : Window
         ColumnGap.Width = new GridLength(twoColumns ? ColumnGapWidth : 0);
         SideColumn.Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         SideStack.Visibility = twoColumns ? Visibility.Visible : Visibility.Collapsed;
-        Cards.Columns = twoColumns ? 2 : 3;
+        _cardColumns = twoColumns ? 2 : 3;
         LayoutCardMargins();
         ApplyGaps();
 
@@ -327,14 +328,40 @@ public partial class PanelWindow : Window
         return element.DesiredSize.Height;
     }
 
-    /// <summary>Gaps between the visible cards only, so hidden blocks and the two-column layout both line up.</summary>
+    /// <summary>
+    /// Places the visible cards in equal-width columns. The 8 DIP gutters are their own fixed columns instead
+    /// of a margin on the cards: with a margin the last column's card ended up 8 DIP wider than the others.
+    /// </summary>
     private void LayoutCardMargins()
     {
         var visible = _cards.Where(card => card.Visibility == Visibility.Visible).ToList();
-        int columns = Cards.Columns;
+        int columns = Math.Max(1, _cardColumns);
         int rows = (visible.Count + columns - 1) / columns;
+
+        // The definitions only have to be rebuilt when the shape changes; Update runs every second.
+        int expectedRows = Math.Max(1, rows);
+        int expectedColumns = columns * 2 - 1;
+        if (Cards.ColumnDefinitions.Count != expectedColumns || Cards.RowDefinitions.Count != expectedRows)
+        {
+            Cards.ColumnDefinitions.Clear();
+            Cards.RowDefinitions.Clear();
+            for (int row = 0; row < expectedRows; row++)
+                Cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int column = 0; column < columns; column++)
+            {
+                if (column > 0)
+                    Cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                Cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+        }
+
         for (int i = 0; i < visible.Count; i++)
-            visible[i].Margin = new Thickness(0, 0, i % columns == columns - 1 ? 0 : 8, i / columns == rows - 1 ? 0 : 8);
+        {
+            int row = i / columns, column = i % columns;
+            Grid.SetRow(visible[i], row);
+            Grid.SetColumn(visible[i], column * 2);
+            visible[i].Margin = new Thickness(0, row == 0 ? 0 : 8, 0, 0);
+        }
 
         // With every block hidden the grid itself has to go, or its gap stays behind as an empty band.
         Cards.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -395,9 +422,20 @@ public partial class PanelWindow : Window
             parts.Add("SSD " + Format.Temp(ssd, f));
         if (sample.BatteryTemp is float battery)
             parts.Add("电池 " + Format.Temp(battery, f));
-        var speeds = sample.FanValues.Where(v => !float.IsNaN(v)).Select(v => $"{v:0}").ToList();
+        var speeds = new List<string>();
+        for (int i = 0; i < sample.FanValues.Length; i++)
+        {
+            float value = sample.FanValues[i];
+            if (float.IsNaN(value))
+                continue;
+            bool percent = i < sample.FanValuesArePercent.Length && sample.FanValuesArePercent[i];
+            speeds.Add(percent
+                ? value.ToString("0", CultureInfo.InvariantCulture) + "%"
+                : value.ToString("0", CultureInfo.InvariantCulture) + " rpm");
+        }
+
         if (speeds.Count > 0)
-            parts.Add("风扇 " + string.Join(" / ", speeds) + " rpm");
+            parts.Add("风扇 " + string.Join(" / ", speeds));
         HoverInfo.Text = string.Join("   ", parts);
     }
 
@@ -420,10 +458,10 @@ public partial class PanelWindow : Window
         Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
         // UpdateLayout runs whatever the never-shown window still has pending and puts the content back into its
         // parent's slot, so the final arrangement has to come after it.
-        ContentRoot.UpdateLayout();
-        ContentRoot.Measure(new Size(Width, double.PositiveInfinity));
-        ContentRoot.Arrange(new Rect(0, 0, Width, Math.Ceiling(ContentRoot.DesiredSize.Height)));
-        UiCapture.Save(ContentRoot, path, cornerRadius: 12);
+        LayoutRoot.UpdateLayout();
+        LayoutRoot.Measure(new Size(Width, double.PositiveInfinity));
+        LayoutRoot.Arrange(new Rect(0, 0, Width, Math.Ceiling(LayoutRoot.DesiredSize.Height)));
+        UiCapture.Save(LayoutRoot, path, cornerRadius: 12);
     }
 
     /// <summary>Renders the panel squeezed to <paramref name="height"/> with its scrollbar, to check the fallback for very short screens.</summary>
@@ -435,11 +473,12 @@ public partial class PanelWindow : Window
         ApplyLayout(Layouts[^1]);
         Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
         // The layout pass has to come last here: the scroll viewer only learns its viewport when the layout
-        // manager finishes a pass, and without that the thumb is never shown.
-        Scroll.Measure(new Size(Width, height));
-        Scroll.Arrange(new Rect(0, 0, Width, height));
-        Scroll.UpdateLayout();
-        UiCapture.Save(Scroll, path, cornerRadius: 12);
+        // manager finishes a pass, and without that the thumb is never shown. The footer stays outside the
+        // ScrollViewer, so it remains visible at the bottom of the short panel.
+        LayoutRoot.Measure(new Size(Width, height));
+        LayoutRoot.Arrange(new Rect(0, 0, Width, height));
+        LayoutRoot.UpdateLayout();
+        UiCapture.Save(LayoutRoot, path, cornerRadius: 12);
     }
 
     // ---- refreshing ---------------------------------------------------------------------------------------
@@ -453,28 +492,34 @@ public partial class PanelWindow : Window
         bool controllable = snapshot.HasControllableFan;
         ModeBar.IsEnabled = controllable;
         ModeBar.Opacity = controllable ? 1.0 : 0.45;
-        string note = _app.IsDemo
-            ? "演示数据，不是这台电脑的真实读数"
-            : _app.NoElevate
-                ? "普通权限运行：没有 CPU 温度和功耗"
-                : snapshot.FanNote ?? (controllable ? "" : "风扇由固件管理，只能监控");
+        string note = snapshot.Initializing
+            ? "正在初始化传感器…"
+            : _app.IsDemo
+                ? "演示数据，不是这台电脑的真实读数"
+                : _app.NoElevate
+                    ? "普通权限运行：没有 CPU 温度和功耗"
+                    : snapshot.FanNote ?? (controllable ? "" : "风扇由固件管理，只能监控");
         // The first sentence has to fit on one line; whatever follows goes into the tooltip.
         int sentenceEnd = note.IndexOf('。');
         HeaderNote.Text = sentenceEnd >= 0 ? note[..sentenceEnd] : note;
         HeaderNote.ToolTip = sentenceEnd >= 0 && sentenceEnd + 1 < note.Length ? note : null;
         HeaderNote.Visibility = HeaderNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        // At normal rights the header note already says why; the red box is for real failures.
-        bool showError = snapshot.SensorError is not null && !_app.NoElevate;
+        // At normal rights the header note already says why; the red box is for real failures. A failed HP
+        // mailbox write belongs here too: the fan rows still show a target, so the user has to be told.
+        string? error = snapshot.SensorError ?? snapshot.FanError;
+        bool showError = error is not null && !_app.NoElevate;
         ErrorNote.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
         if (showError)
-            ErrorNoteText.Text = snapshot.SensorError!;
+            ErrorNoteText.Text = error!;
         SyncMode(_app.Fans.Mode);
 
         bool cpuOk = s.CpuTemp.HasValue, gpuOk = s.GpuTemp.HasValue;
         ChipTitle.Text = cpuOk && gpuOk ? "CPU · GPU" : cpuOk ? "CPU" : gpuOk ? "GPU" : "芯片";
         TempValue.Text = Format.Temp(s.ChipTemp, f);
 
-        _window = _app.Monitor.History.GetWindow(_range, s.Time);
+        _window = s.Time == default
+            ? Array.Empty<Sample>()
+            : _app.Monitor.History.GetWindow(_range, s.Time);
         float peak = float.MinValue;
         foreach (var x in _window)
         {
@@ -539,10 +584,15 @@ public partial class PanelWindow : Window
         {
             var fan = snapshot.Fans[i];
             var row = _rows[i];
-            row.Value.Text = fan.Rpm is float rpm ? $"{rpm:0} rpm" : fan.Percent is float percent ? $"{percent:0}%" : "—";
-            row.Stats.Text = fan.Rpm.HasValue
-                ? $"{fan.MinRpm:0} – {fan.MaxRpm:0} rpm"
-                : fan.Controllable ? "可调速" : "固件控制";
+            row.Value.Text = fan.Rpm is float rpm
+                ? rpm.ToString("0", CultureInfo.InvariantCulture) + " rpm"
+                : fan.Percent is float percent ? percent.ToString("0", CultureInfo.InvariantCulture) + "%" : "—";
+            // The sensor library does not always provide a range; formatting null with "0" produced " –  rpm".
+            row.Stats.Text = fan.MinRpm.HasValue && fan.MaxRpm.HasValue
+                ? $"{fan.MinRpm.Value.ToString("0", CultureInfo.InvariantCulture)} – {fan.MaxRpm.Value.ToString("0", CultureInfo.InvariantCulture)} rpm"
+                : fan.Rpm.HasValue
+                    ? (fan.Controllable ? "可调速 · 范围 —" : "范围 —")
+                    : fan.Controllable ? "可调速" : "固件控制";
             row.Bar.ScaleMax = fan.MaxRpm is float max && max > 2500 ? max : 2500f;
             row.Bar.Rpm = fan.Rpm;
             row.Bar.Percent = fan.Percent;
@@ -553,8 +603,8 @@ public partial class PanelWindow : Window
             if (showManual && !row.Slider.IsMouseCaptureWithin)
             {
                 _syncing = true;
-                row.Slider.Value = Math.Round(_app.Settings.ManualSpeeds.GetValueOrDefault(fan.Id, 50));
-                row.ManualLabel.Text = $"{row.Slider.Value:0}%";
+                row.Slider.Value = Math.Round(_app.Fans.ManualSpeed(fan.Id));
+                row.ManualLabel.Text = row.Slider.Value.ToString("0", CultureInfo.InvariantCulture) + "%";
                 _syncing = false;
             }
         }
@@ -624,7 +674,7 @@ public partial class PanelWindow : Window
         {
             if (_syncing)
                 return;
-            label.Text = $"{slider.Value:0}%";
+            label.Text = slider.Value.ToString("0", CultureInfo.InvariantCulture) + "%";
             _app.Fans.SetManual(fan.Id, (float)slider.Value);
         };
 
@@ -647,11 +697,12 @@ public partial class PanelWindow : Window
         LayoutCardMargins();
 
         CardCpu.Sub = Format.Pct(s.CpuLoad);
-        CardCpu.Value = s.CpuClockMhz is float clock ? $"{clock / 1000:0.0#} GHz" : "—";
+        CardCpu.Value = s.CpuClockMhz is float clock ? (clock / 1000).ToString("0.0#", CultureInfo.InvariantCulture) + " GHz" : "—";
         CardCpu.SetSeries(x => x.CpuLoad, _window);
 
-        CardMem.Sub = s.MemUsedGb is double used ? $"{Format.Gb(used)} GB" : "—";
-        CardMem.Value = $"{Format.Pct(s.MemLoad)} · {Format.Gb(snapshot.MemTotalGb)} GB";
+        // Memory and disk are divided by 2^30, so the unit is GiB, not the decimal GB the network rate uses.
+        CardMem.Sub = s.MemUsedGb is double used ? Format.Gb(used) + " GiB" : "—";
+        CardMem.Value = $"{Format.Pct(s.MemLoad)} · {Format.Gb(snapshot.MemTotalGb)} GiB";
         CardMem.SetSeries(x => x.MemLoad, _window);
 
         // Hybrid-graphics laptops park the discrete GPU when idle; it then vanishes from the sensor list.
@@ -665,20 +716,27 @@ public partial class PanelWindow : Window
         CardNet.SetSeries(x => x.NetDownBps is double down ? (float)down : null, _window);
 
         double diskUsed = snapshot.DiskTotalGb - snapshot.DiskFreeGb;
-        CardDisk.Sub = snapshot.DiskTotalGb > 0 ? $"已用 {Format.Gb(diskUsed)} GB" : "—";
-        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"{Format.Pct(s.DiskUsedPercent)} · {Format.Gb(snapshot.DiskTotalGb)} GB" : "";
+        CardDisk.Sub = snapshot.DiskTotalGb > 0 ? "已用 " + Format.Gb(diskUsed) + " GiB" : "—";
+        CardDisk.Value = snapshot.DiskTotalGb > 0 ? $"{Format.Pct(s.DiskUsedPercent)} · {Format.Gb(snapshot.DiskTotalGb)} GiB" : "";
         CardDisk.SetSeries(x => x.DiskWriteBps is double write ? (float)write : x.DiskUsedPercent, _window);
 
         CardPower.Sub = !s.OnAc && s.BatteryPowerW is float draw
-            ? $"放电 {draw:0} W"
+            ? "放电 " + draw.ToString("0", CultureInfo.InvariantCulture) + " W"
             : s.BatteryCharging && s.BatteryPowerW is float charge
-                ? $"充电 {charge:0} W"
-                : s.OnAc && s.TotalPowerW is float total ? $"{total:0} W" : "—";
+                ? "充电 " + charge.ToString("0", CultureInfo.InvariantCulture) + " W"
+                : s.OnAc && s.TotalPowerW is float total ? total.ToString("0", CultureInfo.InvariantCulture) + " W" : "—";
         CardPower.Value = s.BatteryLevel is not int level ? ""
             : s.OnAc ? (s.BatteryCharging ? $"充电中 {level}%" : $"电池 {level}%")
             : $"电池供电 {level}%";
-        CardPower.SetSeries(x => x.OnAc ? x.TotalPowerW : x.BatteryPowerW, _window);
+        // Older samples and the demo prefill may lack TotalPowerW; the CPU + GPU sum is the same value.
+        CardPower.SetSeries(x => x.OnAc ? x.TotalPowerW ?? SumPower(x) : x.BatteryPowerW, _window);
     }
+
+    /// <summary>CPU + GPU package power, for samples that were stored before TotalPowerW was filled in.</summary>
+    private static float? SumPower(Sample sample)
+        => sample.CpuPowerW is float cpu
+            ? sample.GpuPowerW is float gpu ? cpu + gpu : cpu
+            : sample.GpuPowerW;
 
     private void UpdateTopApps(Snapshot snapshot)
     {
@@ -721,7 +779,7 @@ public partial class PanelWindow : Window
         fillHost.Children.Add(new Border { Background = Res<Brush>("Accent"), CornerRadius = new CornerRadius(4) });
         track.Child = fillHost;
 
-        var percent = new TextBlock { Text = $"{process.Percent:0.0}%", Foreground = Res<Brush>("TextSecondary"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var percent = new TextBlock { Text = process.Percent.ToString("0.0", CultureInfo.InvariantCulture) + "%", Foreground = Res<Brush>("TextSecondary"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
 
         Grid.SetColumn(track, 1);
         Grid.SetColumn(percent, 2);

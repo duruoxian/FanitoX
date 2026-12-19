@@ -8,6 +8,8 @@ namespace Fanito.Core;
 /// <summary>Readings that need no kernel driver: CPU load, memory, network, disk space, power, per-process CPU.</summary>
 public sealed class SystemMonitor
 {
+    // Memory and disk are reported in binary units: the panel labels these values GiB (2^30), while the
+    // network rate is decimal (GB/s, 1e9), so the two do not contradict each other any more.
     private const double BytesPerGb = 1073741824.0;
 
     // Tunnel / virtual adapters carry the same bytes as the physical adapter behind them; skip them so

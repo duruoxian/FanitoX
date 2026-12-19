@@ -39,6 +39,11 @@ public sealed class SingleInstanceRouter
 
     private void Dispatch(string command)
     {
+        // 命令最多一行，参数（--tab=settings 之类）跟在后面；这里只看第一个词。
+        int split = command.IndexOfAny(new[] { ' ', '\t' });
+        if (split > 0)
+            command = command[..split];
+
         switch (command)
         {
             case SingleInstanceCommands.Show:

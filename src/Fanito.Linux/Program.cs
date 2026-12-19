@@ -13,6 +13,8 @@ internal static class Program
     {
         internal const int Ok = 0;
         internal const int Failure = 1;
+
+        /// <summary>保留旧值，避免脚本里对 3 的判断行为突变；正常路径不再返回它。</summary>
         internal const int NotImplemented = 3;
     }
 
@@ -50,17 +52,28 @@ internal static class Program
             .WithInterFont()
             .LogToTrace();
 
+    /// <summary>
+    /// 把 exit 转发给正在运行的实例。成功 0，找不到实例/通道不可用 1。
+    /// 这里与 App / PlatformServices 共用 <see cref="LinuxSingleInstance"/>，不再是未实现的桩。
+    /// </summary>
     private static int RelayExit(AppPaths paths)
     {
         try
         {
-            using var instance = new UnixSocketSingleInstance(paths);
-            return instance.TrySend(SingleInstanceCommands.Exit) ? ExitCodes.Ok : ExitCodes.Failure;
+            using var instance = new LinuxSingleInstance(paths);
+            bool sent = instance.TrySend(SingleInstanceCommands.Exit);
+            if (!sent)
+                Console.Error.WriteLine($"--exit：没有找到运行中的实例（socket: {instance.SocketPath}）");
+            return sent ? ExitCodes.Ok : ExitCodes.Failure;
         }
-        catch (NotImplementedException e)
+        catch (Exception e) when (e is IOException
+                                      or UnauthorizedAccessException
+                                      or ArgumentException
+                                      or PlatformNotSupportedException
+                                      or System.Security.SecurityException)
         {
             Console.Error.WriteLine($"--exit 转发失败：{e.Message}");
-            return ExitCodes.NotImplemented;
+            return ExitCodes.Failure;
         }
     }
 
@@ -71,10 +84,15 @@ internal static class Program
         Console.WriteLine($"os         : {RuntimeInformation.OSDescription}");
         Console.WriteLine($"demo       : {options.Demo}");
         Console.WriteLine($"config     : {paths.ConfigDir}");
+        Console.WriteLine($"settings   : {paths.SettingsFile}");
         Console.WriteLine($"state      : {paths.StateDir}");
+        Console.WriteLine($"history    : {paths.HistoryFile}");
+        Console.WriteLine($"log        : {paths.LogFile}");
         Console.WriteLine($"runtime-dir: {paths.RuntimeDir}");
         Console.WriteLine($"socket     : {paths.SocketFile}");
         Console.WriteLine("note       : 传感器明细由 LinuxSensorSource 采集：hwmon / RAPL / platform_profile 缺项表示系统没有对应接口。");
+        Console.WriteLine();
+        Console.Write(HwmonProbe.Describe());
         return ExitCodes.Ok;
     }
 
