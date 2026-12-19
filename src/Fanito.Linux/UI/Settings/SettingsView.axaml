@@ -1,8 +1,367 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="Fanito.UI.Settings.SettingsView">
+             x:Class="Fanito.UI.Settings.SettingsView"
+             Background="{DynamicResource Background}">
 
-  <!-- 设置空壳：常规/托盘/风扇/提醒四个 Tab 由设置与托盘模块填。 -->
-  <Panel Background="{DynamicResource CardBg}" />
+  <!--
+    设置页。卡片结构与面板一致：CardBackground 底 + CardBorder 边 + 10px 圆角，
+    标题 TextPrimary、说明 TextMuted、内嵌状态条 InsetBackground。
+    颜色只引用约定主题键，深浅切换靠 DynamicResource，不在这里定义第二套配色。
+  -->
+  <UserControl.Styles>
+    <Style Selector="Border.Card">
+      <Setter Property="Background" Value="{DynamicResource CardBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,12" />
+    </Style>
 
+    <Style Selector="Border.Inset">
+      <Setter Property="Background" Value="{DynamicResource InsetBackground}" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="10,7" />
+    </Style>
+
+    <Style Selector="Border.Separator">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource Divider}" />
+      <Setter Property="Margin" Value="0,2" />
+    </Style>
+
+    <Style Selector="TextBlock.CardTitle">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="TextBlock.FieldLabel">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="TextBlock.CardHint">
+      <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="LineHeight" Value="18" />
+    </Style>
+
+    <Style Selector="TextBlock.Status">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="TextBlock.Status.error">
+      <Setter Property="Foreground" Value="{DynamicResource Danger}" />
+    </Style>
+
+    <Style Selector="TextBlock.PageTitle">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- 分段按钮：自绘模板，避免 Fluent 按钮的悬停层盖住主题色。 -->
+    <Style Selector="Button.Segment">
+      <Setter Property="Background" Value="{DynamicResource ModeBarBackground}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Chrome"
+                  CornerRadius="6"
+                  Background="{TemplateBinding Background}"
+                  Padding="16,5">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+
+    <Style Selector="Button.Segment.active">
+      <Setter Property="Background" Value="{DynamicResource ModeBarActive}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+
+    <Style Selector="Button.Segment:pointerover /template/ Border#Chrome">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
+    </Style>
+
+    <Style Selector="Button.Segment.active:pointerover /template/ Border#Chrome">
+      <Setter Property="Background" Value="{DynamicResource ModeBarActive}" />
+    </Style>
+
+    <Style Selector="Button.Ghost">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Chrome"
+                  CornerRadius="6"
+                  BorderThickness="1"
+                  BorderBrush="{DynamicResource CardBorder}"
+                  Background="{TemplateBinding Background}"
+                  Padding="12,5">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+
+    <Style Selector="Button.Ghost:pointerover /template/ Border#Chrome">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
+    </Style>
+
+    <Style Selector="Button.Danger">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource Danger}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Chrome"
+                  CornerRadius="6"
+                  BorderThickness="1"
+                  BorderBrush="{DynamicResource Danger}"
+                  Background="{TemplateBinding Background}"
+                  Padding="12,5">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+
+    <Style Selector="Button.Danger:pointerover /template/ Border#Chrome">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
+    </Style>
+
+    <Style Selector="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Margin" Value="0,2" />
+    </Style>
+
+    <Style Selector="ToggleSwitch">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="ComboBox">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinWidth" Value="128" />
+    </Style>
+
+    <Style Selector="NumericUpDown">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinWidth" Value="118" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- 底部状态与退出按钮固定，不随卡片滚动；滚动条只出现在卡片区。 -->
+  <Grid RowDefinitions="*,Auto">
+  <ScrollViewer Grid.Row="0"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                AllowAutoHide="True">
+    <StackPanel Margin="14,12,14,10" Spacing="10">
+
+      <StackPanel Spacing="2" Margin="2,0,2,2">
+        <TextBlock Classes="PageTitle" Text="设置" />
+        <TextBlock Classes="CardHint" Text="改动立即生效，并写入 settings.json。" />
+      </StackPanel>
+
+      <!-- 风扇控制 -->
+      <Border Classes="Card">
+        <StackPanel Spacing="9">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="CardTitle" Text="风扇控制" />
+              <TextBlock Classes="CardHint" Text="接管 hwmon 的 pwm 通道；关闭时交还内核自动控制。" />
+            </StackPanel>
+            <ToggleSwitch x:Name="FanControlSwitch"
+                          Grid.Column="1"
+                          VerticalAlignment="Center"
+                          OnContent="接管"
+                          OffContent="自动"
+                          IsCheckedChanged="OnFanControlChanged" />
+          </Grid>
+
+          <Border Classes="Inset">
+            <TextBlock x:Name="FanStatusText"
+                       Classes="Status"
+                       Text="正在读取风扇状态…"
+                       TextWrapping="Wrap" />
+          </Border>
+
+          <CheckBox x:Name="YieldCheckBox"
+                    Content="检测到其它风扇软件在管时自动让位"
+                    IsCheckedChanged="OnYieldChanged" />
+
+          <TextBlock x:Name="ArbitrationText"
+                     Classes="CardHint"
+                     Text="正在检测其它风扇管理程序…" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="RefreshFansButton" Classes="Ghost" Content="刷新状态" Click="OnRefreshFans" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- 启动与常驻 -->
+      <Border Classes="Card">
+        <StackPanel Spacing="9">
+          <TextBlock Classes="CardTitle" Text="启动与常驻" />
+
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="FieldLabel" Text="开机自启" />
+              <TextBlock Classes="CardHint" Text="写入 ~/.config/autostart/fanito.desktop，登录后直接进托盘。" />
+            </StackPanel>
+            <ToggleSwitch x:Name="AutoStartSwitch"
+                          Grid.Column="1"
+                          VerticalAlignment="Center"
+                          OnContent="已启用"
+                          OffContent="关闭"
+                          IsCheckedChanged="OnAutoStartChanged" />
+          </Grid>
+
+          <TextBlock x:Name="AutoStartHint" Classes="CardHint" Text="自启不会提权；读写 pwm 依赖事先配置的 udev 规则。" />
+
+          <Border Classes="Separator" />
+
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="FieldLabel" Text="托盘与启动器" />
+              <TextBlock x:Name="TrayStatusText" Classes="CardHint" Text="正在检查托盘可用性…" />
+            </StackPanel>
+            <Button x:Name="LauncherButton"
+                    Grid.Column="1"
+                    Classes="Ghost"
+                    Content="写入启动器"
+                    VerticalAlignment="Center"
+                    Click="OnWriteLauncher" />
+          </Grid>
+
+          <TextBlock x:Name="LauncherPathText" Classes="CardHint" Text="" />
+
+          <Border Classes="Separator" />
+
+          <TextBlock Classes="FieldLabel" Text="单实例" />
+          <TextBlock Classes="CardHint"
+                     Text="再次启动 fanito 会唤醒已运行的实例，面板出现在光标附近；退出只走菜单或这里的退出按钮。" />
+        </StackPanel>
+      </Border>
+
+      <!-- 外观 -->
+      <Border Classes="Card">
+        <StackPanel Spacing="9">
+          <TextBlock Classes="CardTitle" Text="外观" />
+
+          <TextBlock Classes="FieldLabel" Text="主题" />
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Button x:Name="ThemeSystemButton" Classes="Segment" Tag="System" Content="跟随系统" Click="OnThemeChanged" />
+            <Button x:Name="ThemeLightButton" Classes="Segment" Tag="Light" Content="浅色" Click="OnThemeChanged" />
+            <Button x:Name="ThemeDarkButton" Classes="Segment" Tag="Dark" Content="深色" Click="OnThemeChanged" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="FieldLabel" Text="刷新间隔" />
+              <TextBlock Classes="CardHint" Text="传感器采集周期，0.3–5 秒。" />
+            </StackPanel>
+            <ComboBox x:Name="IntervalComboBox"
+                      Grid.Column="1"
+                      VerticalAlignment="Center"
+                      SelectionChanged="OnIntervalChanged">
+              <ComboBoxItem Content="0.3 秒" Tag="300" />
+              <ComboBoxItem Content="0.5 秒" Tag="500" />
+              <ComboBoxItem Content="1 秒" Tag="1000" />
+              <ComboBoxItem Content="2 秒" Tag="2000" />
+              <ComboBoxItem Content="5 秒" Tag="5000" />
+            </ComboBox>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 提醒 -->
+      <Border Classes="Card">
+        <StackPanel Spacing="9">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="CardTitle" Text="超限提醒" />
+              <TextBlock Classes="CardHint" Text="读数连续 30 秒超限才通知；同一项 5 分钟内不重复。" />
+            </StackPanel>
+            <ToggleSwitch x:Name="AlertSwitch"
+                          Grid.Column="1"
+                          VerticalAlignment="Center"
+                          OnContent="开"
+                          OffContent="关"
+                          IsCheckedChanged="OnAlertChanged" />
+          </Grid>
+
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="FieldLabel" Text="CPU 温度阈值" />
+              <TextBlock Classes="CardHint" Text="单位 °C，超过后按上面的规则通知。" />
+            </StackPanel>
+            <NumericUpDown x:Name="ThresholdInput"
+                           Grid.Column="1"
+                           VerticalAlignment="Center"
+                           Minimum="50"
+                           Maximum="110"
+                           Increment="1"
+                           FormatString="0"
+                           ValueChanged="OnThresholdChanged" />
+          </Grid>
+
+          <Border Classes="Inset">
+            <TextBlock x:Name="NotifyChannelText"
+                       Classes="Status"
+                       Text="通知通道：检查中…"
+                       TextWrapping="Wrap" />
+          </Border>
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="TestNotifyButton" Classes="Ghost" Content="发送测试通知" Click="OnTestNotify" />
+          </StackPanel>
+
+          <TextBlock x:Name="LastAlertText" Classes="CardHint" Text="" />
+        </StackPanel>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+
+    <Border Grid.Row="1"
+            Background="{DynamicResource Background}"
+            BorderBrush="{DynamicResource Divider}"
+            BorderThickness="0,1,0,0"
+            Padding="14,10">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="StatusText"
+                   Classes="Status"
+                   VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   Text="" />
+        <Button x:Name="ExitButton"
+                Grid.Column="1"
+                Classes="Danger"
+                Content="退出 Fanito"
+                Click="OnExit" />
+      </Grid>
+    </Border>
+  </Grid>
 </UserControl>
