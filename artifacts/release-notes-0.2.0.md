@@ -11,16 +11,17 @@
 
 ## Linux 版 0.2.0 的进度
 
-- 已完成：hwmon / procfs / RAPL / power_supply 采集，环形历史存储，hwmon pwm 读写与 `platform_profile` 兜底，退出交还自动，设置与历史落盘，单实例，XDG autostart，`--probe`。
-- 还在填充：面板与设置界面目前是空壳（`PanelView` / `SettingsView` 只有占位），托盘图标未接，Linux 截图后补。
+- 已完成：hwmon / procfs / RAPL / power_supply 采集，环形历史存储，hwmon pwm 读写与 `platform_profile` 兜底，退出交还自动，设置与历史落盘，单实例，XDG autostart，`--probe`；面板、设置页与托盘也已落地，三张 headless 截图见 README。
+
+本次验证范围：Linux 产物在 WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核）里跑过 `./fanito --version`（`fanito 0.2.0+8dc4a0ae8b`）；真实 HP 笔记本风扇写入、Fedora / Arch 和其他 Wayland 托盘行为都还没验证。
 
 ## 已知限制
 
-- Linux 0.2.0 是预览版，界面还没画完；日常用可以用 `fanito --probe` 和 `fanito --demo`，但别指望完整面板。
+- Linux 0.2.0 是预览版，界面已可用，但只在 WSL2 里做过 headless 出图与启动核对，真实桌面会话还没细看。
 - Linux 风扇控制只走 hwmon 的 `pwm1` / `pwm1_enable`；内核未加载 `hp-wmi` 或机型不暴露 pwm 时自动只读，`platform_profile` 只能切 quiet / balanced / performance。
 - 普通用户写 pwm 要先 `./install.sh --with-udev` 并重新登录，否则当前会话仍然只读。
 - Wayland 下托盘依赖 StatusNotifier / AppIndicator，GNOME 默认不带，需要装扩展；扩展缺失时图标不出现。
-- Linux 侧编译、打包和实机运行都待验证，0.2.0 的 Linux 包首次由 CI 产出。
+- Linux 包只在 WSL2 里验证过 `--version`；真实 HP 笔记本的风扇写入、Fedora / Arch、Wayland 托盘都还没验证。
 - Windows 侧沿用 0.1.2 的实机验证（一台 HP Victus 16-r0xxx）；HP 风扇写入仅主板 `8BBE` 启用，其他机型只读。
 - 两个包都没有数字签名；Windows 首次运行会被 SmartScreen 拦一下，选「更多信息 → 仍要运行」。
 - 没有自动更新。

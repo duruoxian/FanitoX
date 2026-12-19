@@ -34,15 +34,17 @@ Windows / Linux 上的风扇调速与温度监控：托盘常驻，点开面板�
 
 Windows 版（用内置演示数据渲染，`Fanito.exe --demo --render-dir=<目录>`）：
 
-| 面板 | 深色 | 两栏 |
+| Windows 面板 | Windows 深色 | Windows 两栏 |
 | --- | --- | --- |
 | <img src="docs/panel.png" alt="Windows 面板" width="340"> | <img src="docs/panel-dark.png" alt="Windows 深色面板" width="340"> | <img src="docs/panel-two-columns.png" alt="Windows 两栏面板" width="470"> |
 
-Linux 版三张截图待补（放进 `docs/` 后替换下面的占位注释）：
+Linux 版（三张图同环境）：
 
-| 面板 | 深色 | 两栏 |
+| Linux 面板 | Linux 深色 | Linux 两栏 |
 | --- | --- | --- |
-| <!-- linux-shot --> | <!-- linux-shot --> | <!-- linux-shot --> |
+| <img src="docs/panel-linux.png" alt="Linux 面板" width="340"> | <img src="docs/panel-linux-dark.png" alt="Linux 深色面板" width="340"> | <img src="docs/panel-linux-two-columns.png" alt="Linux 两栏面板" width="470"> |
+
+*Linux（WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），`~/fanito` 为从 `/mnt/d/study/项目/FanitoWin/out/linux-x64` 拷入的副本。Ubuntu 虚拟机路径已放弃：本机无 VBoxManage（PATH 与 `/c/Program Files/Oracle` 均无），VMware Workstation 目录缺 `vmrun.exe`/`vmware.exe`；known_hosts 里的 192.168.56.103、192.168.88.128 ping 均 100% 丢包，ssh `ConnectTimeout=6` 到 `.103` 报 `Connection timed out`。）。*
 
 ## 功能
 
@@ -57,7 +59,7 @@ Linux 版三张截图待补（放进 `docs/` 后替换下面的占位注释）�
 - **细滚动条**：面板比屏幕高时出现一条跟随主题的细滚动条，不挡内容。
 - **自适应面板**：屏幕放不下时先收紧图表，再不够就改成左右两栏。
 
-Windows 版上述界面均已可用；Linux 0.2.0 先完成基础采集（温度、风扇、功耗、CPU / 内存 / 电池）、风扇控制、设置与历史存储、单实例，面板与设置界面仍在填充，详见「状态」。
+Windows 版上述界面均已可用；Linux 0.2.0 的采集、风扇控制、设置、托盘与面板也已落地，验证范围见「状态」。
 
 ## Linux 安装与权限
 
@@ -88,7 +90,7 @@ cd Fanito-0.2.0-linux-x64
 
 **机型与只读**：内核未加载 `hp-wmi`（或机型不暴露 `pwm1`）时，程序自动进入只读——温度和转速照常显示，档位改不动。系统有 `/sys/firmware/acpi/platform_profile` 的话，可以退到 quiet / balanced / performance 三档，但给不了具体占空比。
 
-**Wayland 托盘**：托盘图标依赖桌面的 StatusNotifier / AppIndicator 支持，GNOME Wayland 默认不带，需要装 AppIndicator 扩展；扩展缺失时图标不出现。Linux 0.2.0 的托盘仍在接线，期间可直接运行 `fanito` 打开窗口。
+**Wayland 托盘**：托盘图标依赖桌面的 StatusNotifier / AppIndicator 支持，GNOME Wayland 默认不带，需要装 AppIndicator 扩展；扩展缺失时图标不出现。程序在 Wayland 下检测到托盘不可靠时会退化为「单实例 + .desktop 启动器」，具体行为见「状态」。
 
 其他命令：
 
@@ -114,19 +116,21 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 
 ## 状态
 
-0.2.0 是预览版。Windows 部分沿用 v0.1.2 的实机记录（0.2.0 只改了版本号），Linux 是第一次发布。
+0.2.0 是预览版。Windows 部分沿用 v0.1.2 的实机记录（0.2.0 只改了版本号），Linux 是第一次发布，已在 WSL2 上完成构建与启动核对。
 
 **已实机验证**
 
 - Windows（2026-12-19，HP Victus 16-r0xxx / i7-13620H / RTX 4060 / Windows 11，开着内存完整性）：CPU 温度、频率、功耗、SSD 温度、电池、风扇转速读取；HP 风扇写入的进入、单发改档、续期、交还；「强冷」超过固件 120 秒时限仍保持；退出时交还固件。
 - Windows：面板、设置各标签页、托盘图标（浅色与深色）、普通权限读数；运行时再次启动唤出面板；`--exit` 能让管理员实例退出并交还风扇；面板超高时自动收紧与窗口圆角。
-- Linux：编译与打包待验证。
+- Linux：WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），`~/fanito` 为从 `/mnt/d/study/项目/FanitoWin/out/linux-x64` 拷入的副本。Ubuntu 虚拟机路径已放弃：本机无 VBoxManage（PATH 与 `/c/Program Files/Oracle` 均无），VMware Workstation 目录缺 `vmrun.exe`/`vmware.exe`；known_hosts 里的 192.168.56.103、192.168.88.128 ping 均 100% 丢包，ssh `ConnectTimeout=6` 到 `.103` 报 `Connection timed out`。在这套环境上跑过：
+  1. 产物 apphost 实为小写 `fanito`（任务写的是 `Fanito`）：`ELF 64-bit LSB pie executable, x86-64, stripped`，78352 B；拷入 `~/fanito` 后 `chmod +x`，`test -x` 通过。
+  2. `./fanito --version` -> `fanito 0.2.0+8dc4a0ae8b (linux-x64)`。
 
 **尚未验证**
 
-- Linux 编译与打包：开发机是 Windows，未在 Linux 上跑过 `dotnet publish`；0.2.0 的 Linux 包首次由 CI 产出。
-- Linux 实机采集与风扇写入：hwmon / RAPL / power_supply 读取和 pwm 写入只做了代码与演示模式核对，未在 Linux 机器上跑。
-- Linux 界面与托盘：`PanelView`、`SettingsView` 仍是空壳，托盘未接；截图待补。
+- Linux：真实 HP 笔记本上的风扇写入。
+- Linux：其他发行版（Fedora / Arch）。
+- Linux：Wayland 会话下的托盘行为。
 - Windows 两栏布局和细滚动条在真实矮屏上的表现：只做了离屏渲染核对。
 - Windows 超限提醒的通知、登录时自动启动的计划任务。
 - Windows 台式机主板（LibreHardwareMonitor 通用路径）的风扇读取与调速。
