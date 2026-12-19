@@ -59,6 +59,7 @@ public partial class PanelWindow : Window
     private StatCard[] _cards = Array.Empty<StatCard>();
     private TimeSpan _range = TimeSpan.FromMinutes(30);
     private DateTime _hiddenAt = DateTime.MinValue;
+    private System.Drawing.Point? _anchor;
     private PanelLayout _layout = Layouts[0];
     private PanelLayout _loggedLayout = Layouts[0];
     private double _fitHeight;
@@ -143,6 +144,7 @@ public partial class PanelWindow : Window
     public void ShowNearTray()
     {
         Update(_app.Monitor.Latest);
+        _anchor = WinForms.Cursor.Position;
         PositionNearCursor();
         if (!IsVisible)
             Show();
@@ -166,10 +168,15 @@ public partial class PanelWindow : Window
         PositionNearCursor();
     }
 
-    /// <summary>Pick the roomiest layout that fits the work area, size the panel to its content and sit it against the taskbar next to the cursor.</summary>
+    /// <summary>
+    /// Pick the roomiest layout that fits the work area, size the panel to its content and sit it against the
+    /// taskbar next to the point it was opened at.
+    /// </summary>
     private void PositionNearCursor()
     {
-        var cursor = WinForms.Cursor.Position;
+        // A refit while the panel is open (the content grew or shrank, or the layout changed) keeps that point:
+        // the cursor is somewhere on the panel by then, and following it would slide the panel sideways.
+        var cursor = _anchor ?? WinForms.Cursor.Position;
         var work = WinForms.Screen.FromPoint(cursor).WorkingArea;
         double scale = Native.DpiScaleAt(cursor.X, cursor.Y);
         double workLeft = work.Left / scale, workTop = work.Top / scale;
