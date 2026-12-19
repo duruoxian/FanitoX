@@ -17,8 +17,8 @@ Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**�
 
 | 平台 | 安装包 | 怎么装 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [`Fanito-0.2.2-win-x64.zip`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
-| Linux x64 | [`Fanito-0.2.2-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，`./install.sh`，自带运行时 |
+| Windows 10 / 11 x64 | [`Fanito-0.2.3-win-x64.zip`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
+| Linux x64 | [`Fanito-0.2.3-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，`./install.sh`，自带运行时 |
 
 <details>
 <summary>Windows 首次运行</summary>
@@ -68,7 +68,7 @@ Linux 版：`fanito --demo --render-dir=<目录>`（Avalonia Headless + Skia，�
 
 两端完成度不同，分开列（Linux 的缺口与验证范围见「状态」）：
 
-| 功能 | Windows | Linux 0.2.2 |
+| 功能 | Windows | Linux 0.2.3 |
 | --- | --- | --- |
 | 温度：CPU（Package 与各核）、GPU、SSD、电池的实时读数 | 已实现 | 已实现（hwmon / procfs / RAPL / power_supply） |
 | 温度历史 10 / 30 / 60 分钟，悬停看当时数值 | 已实现 | 已接线（历史写 `$XDG_STATE_HOME/fanito/thermal-history.json`，默认 30 分钟） |
@@ -84,15 +84,15 @@ Linux 版：`fanito --demo --render-dir=<目录>`（Avalonia Headless + Skia，�
 | 主题跟随系统 / 浅色 / 深色，细滚动条，自适应两栏面板 | 已实现 | 已实现（Avalonia 同一套设计） |
 | 托盘常驻 | 已实现 | 已接线（StatusNotifier / AppIndicator；缺失时退化为 `.desktop` 启动器） |
 
-Windows 版上述界面均已可用；Linux 0.2.2 的采集、风扇控制（pwm 四档）、历史、自启、单实例与托盘都已接进组合根，组合根不再接会抛 `NotImplementedException` 的占位实现，GUI 主窗口换成真实的 `PanelWindow`。Linux 侧仍缺 Top 进程、曲线编辑、手动交还计时与风扇目标标记。
+Windows 版上述界面均已可用；Linux 0.2.3 的采集、风扇控制（pwm 四档）、历史、自启、单实例与托盘都已接进组合根，组合根不再接会抛 `NotImplementedException` 的占位实现，GUI 主窗口换成真实的 `PanelWindow`。Linux 侧仍缺 Top 进程、曲线编辑、手动交还计时与风扇目标标记。
 
 ## Linux 安装与权限
 
 需要 x86_64 的 glibc 发行版和 tar；包是自包含的，不用另装 .NET。
 
 ```bash
-tar -xzf Fanito-0.2.2-linux-x64.tar.gz    # 解出来是一个 Fanito-0.2.2-linux-x64/ 目录
-cd Fanito-0.2.2-linux-x64
+tar -xzf Fanito-0.2.3-linux-x64.tar.gz    # 解出来是一个 Fanito-0.2.3-linux-x64/ 目录
+cd Fanito-0.2.3-linux-x64
 ./install.sh
 ```
 
@@ -126,7 +126,7 @@ cd Fanito-0.2.2-linux-x64
 fanito --probe     # 打印运行时、配置/状态目录、socket 路径，以及 /sys/class/hwmon 下每个目录的 name 与 temp/fan/power 属性（[rw] 是当前用户的实际打开结果）
 fanito --demo      # 演示数据，不碰硬件
 fanito --exit      # 让正在运行的实例退出；找到实例返回 0，没找到返回 1
-fanito --tab=general --mode=Quiet   # 转发给已运行的实例：打开设置页并切档位（0.2.2 设置页是单页，tab 值不影响打开哪一页）
+fanito --tab=general --mode=Quiet   # 转发给已运行的实例：打开设置页并切档位（0.2.3 设置页是单页，tab 值不影响打开哪一页）
 ```
 
 ## 从源码构建
@@ -145,7 +145,7 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 
 ## 状态
 
-0.2.2 是审查修正版：0.2.1 发出去的安装包还是旧的打包行为（平铺 tar、缺 LICENSE、带 PDB、`install.sh` 里写着 0.2.0），Linux 组合根里也还有一批没接线的占位实现。本版把审查列出的问题修掉并打进包。Windows 部分沿用 v0.1.2 的实机记录；Linux 只在 WSL2 上做过构建与 headless 出图核对——**0.2.2 的改动没有新增实机验证**，新主窗口、新风扇仲裁与新历史存储都要在真机上重新核对。
+0.2.3 是 0.2.2 的收尾修正版：不加新功能，只把复核列出的 10 条收干净（风扇轴语义、卡片等宽、页脚、单位、token、单实例参数、抓图清单与 README）。风扇历史与悬停统一按 rpm 表达——Linux 改读 `fanN_input`，只有 pwm 的通道退回 `%` 轴，旧格式按占空比写入的历史在读取时丢掉风扇值；两端温度刻度都按 1 / 2 / 2.5 / 4 / 5 / 10 的整步长取。面板侧六块统计卡在三列 / 两列下严格等宽，页脚移出滚动区固定在底部，卡片与进程行改固定 DIP 行高，Windows 面板关闭 `UseLayoutRounding` 以对齐两端的 DIP 高度；存储卡片把总容量挪到标题行（`存储 · 477 GiB`），主值只留已用容量。单实例转发的 `--mode` 只在硬件切档成功后同步面板档位，Linux 浅 / 深主题色值逐键对齐 Windows 的 `Theme/*.xaml`。验证沿用 0.2.2 的口径：Windows 仍是 0.1.2 那台 HP Victus 的实机记录（0.2.2 没重跑），Linux 只在 WSL2 上做过构建与 headless 离屏渲染——**0.2.3 的这 10 条改动没有新增实机验证**，面板高度、等宽与页脚要重跑。
 
 **0.2.2 修了什么**
 
@@ -156,7 +156,7 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 5. **Linux 接线**：主窗口换成真实的 `PanelWindow`；历史存储、自启、单实例（`flock` + Unix socket）接进组合根，不再有抛 `NotImplementedException` 的桩；`--exit` 返回 0 / 1（原来 3），二次启动的 `--tab` / `--mode` 转发给已运行实例。
 6. **Linux 可靠性**：设置与历史统一走 `AtomicFile`（临时文件 → fsync → rename），目录 0700 / 文件 0600；`XDG_RUNTIME_DIR` 缺失或不可信时回退 `~/.cache/fanito`；socket 对端按 `SO_PEERCRED` 校验 uid；hwmon 路径先解析符号链接再限制在 `/sys` 下，只读原因按后端分别记录、每次写入前重探；`--probe` 现在打印 hwmon 明细。
 
-**Linux 0.2.2 的已知缺口**
+**Linux 0.2.3 的已知缺口**
 
 - GUI：主窗口已是真实 `PanelWindow`，但 README 里的 Linux 图仍来自 headless 离屏渲染；X11 / Wayland 真实桌面会话没跑过。
 - 采集：`TopProcesses` 仍是空的，真实 Linux 采集不产出 Top 进程，只有演示数据会填。
@@ -170,16 +170,16 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 - Linux（**0.2.1 发行包**，2026-12-19）：WSL2 发行版 Ubuntu 24.04.4 LTS（内核 6.18.33.2-microsoft-standard-WSL2，16 核），自包含产物拷到 `~/fanito` 后跑过：
   1. `./fanito --version` -> `fanito 0.2.1+7a133a908af22f5b0fbc28cfbc74ba82a161e547 (linux-x64)`（0.2.1 发行包内的产物；从源码 HEAD 自己构建会显示当前提交的哈希），`--probe` 退出码 0。
   2. `./fanito --render-dir=$HOME/shots` 离屏渲染出 README 里那三张 Linux 面板图（396×862、396×862、620×551）。
-  3. 说明：WSL2 没有真实 hwmon 与风扇，所以只验证了启动、路径解析和离屏渲染；传感器读数与风扇写入要在真实笔记本上才能验。**0.2.2 没有重跑这组核对。**
+  3. 说明：WSL2 没有真实 hwmon 与风扇，所以只验证了启动、路径解析和离屏渲染；传感器读数与风扇写入要在真实笔记本上才能验。**0.2.2 / 0.2.3 都没有重跑这组核对。**
 
 **尚未验证**
 
-- Linux：0.2.2 的真实桌面会话（X11 / Wayland）启动与界面——只在离屏渲染里看过。
+- Linux：0.2.3 的真实桌面会话（X11 / Wayland）启动与界面——只在离屏渲染里看过。
 - Linux：真实 HP 笔记本上的风扇写入。
 - Linux：其他发行版（Fedora / Arch）。
 - Linux：Wayland 会话下的托盘行为（托盘已接线，但只在 WSL2 里没有桌面会话可验）。
 - Linux：udev 规则在真实 hwmon 机器上的效果（`ls -l /sys/class/hwmon/hwmon*/pwm*` 是否变成 `0664` + `fanito` 组）。
-- Windows：0.2.2 改过的风扇仲裁、历史写入与计划任务自启，沿用 0.1.2 的实机记录，没有针对本版重跑。
+- Windows：0.2.3 调过的面板等宽、页脚固定与固定 DIP 行高，沿用 0.2.2 的实机记录；`UseLayoutRounding` 关闭后 150% 缩放下的实际观感没有重跑。
 - Windows 两栏布局和细滚动条在真实矮屏上的表现：只做了离屏渲染核对。
 - Windows 超限提醒的通知、登录时自动启动的计划任务。
 - Windows 台式机主板（LibreHardwareMonitor 通用路径）的风扇读取与调速。
