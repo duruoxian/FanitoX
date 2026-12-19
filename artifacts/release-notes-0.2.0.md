@@ -1,0 +1,28 @@
+# Fanito 0.2.0
+
+2026-12-19 · 第一个 Windows / Linux 双平台版本，两个安装包放在同一个 Release 里。
+
+## 新增
+
+- **Linux 版**：用 C# / Avalonia 11.3.24（.NET 10）重写，读取 `/sys/class/hwmon`、`/proc`、RAPL、`power_supply`，通过 `pwm1` / `pwm1_enable` 控制风扇，设置和历史分别落在 `~/.config/fanito`、`~/.local/state/fanito`。单实例、XDG autostart、`--probe` 诊断都已接上。
+- **Linux 安装包** `Fanito-0.2.0-linux-x64.tar.gz`：自包含，解压后 `./install.sh` 装到 `~/.local`；`--with-udev` 会装 `/etc/udev/rules.d/99-fanito.rules` 并建 `fanito` 组，让普通用户能写 `pwm1`。
+- **Windows 安装包** `Fanito-0.2.0-win-x64.zip`：与 0.1.2 相同的程序，只跟进版本号；解压运行 `Fanito.exe`，自带运行时。
+- **CI**：推 `v*` 标签时两个平台各打一个包，自动发到同一个 Release。
+
+## Linux 版 0.2.0 的进度
+
+- 已完成：hwmon / procfs / RAPL / power_supply 采集，环形历史存储，hwmon pwm 读写与 `platform_profile` 兜底，退出交还自动，设置与历史落盘，单实例，XDG autostart，`--probe`。
+- 还在填充：面板与设置界面目前是空壳（`PanelView` / `SettingsView` 只有占位），托盘图标未接，Linux 截图后补。
+
+## 已知限制
+
+- Linux 0.2.0 是预览版，界面还没画完；日常用可以用 `fanito --probe` 和 `fanito --demo`，但别指望完整面板。
+- Linux 风扇控制只走 hwmon 的 `pwm1` / `pwm1_enable`；内核未加载 `hp-wmi` 或机型不暴露 pwm 时自动只读，`platform_profile` 只能切 quiet / balanced / performance。
+- 普通用户写 pwm 要先 `./install.sh --with-udev` 并重新登录，否则当前会话仍然只读。
+- Wayland 下托盘依赖 StatusNotifier / AppIndicator，GNOME 默认不带，需要装扩展；扩展缺失时图标不出现。
+- Linux 侧编译、打包和实机运行都待验证，0.2.0 的 Linux 包首次由 CI 产出。
+- Windows 侧沿用 0.1.2 的实机验证（一台 HP Victus 16-r0xxx）；HP 风扇写入仅主板 `8BBE` 启用，其他机型只读。
+- 两个包都没有数字签名；Windows 首次运行会被 SmartScreen 拦一下，选「更多信息 → 仍要运行」。
+- 没有自动更新。
+
+完整功能、安装步骤和验证清单见 [README](../README.md)。原项目 [Fanito](https://github.com/Seaony/Fanito) by Seaony，GPL-3.0；本项目同为 GPL-3.0，详见 [LICENSE](../LICENSE) 与 [NOTICE](../NOTICE.md)。
