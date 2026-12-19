@@ -1,7 +1,7 @@
 # NOTICE
 
-Fanito for Windows (FanitoWin)
-Copyright (C) 2026 FanitoWin contributors
+Fanito for Windows and Linux (FanitoX)
+Copyright (C) 2026 FanitoX contributors
 Licensed under the GNU General Public License, version 3 — see LICENSE.
 
 ## Upstream project

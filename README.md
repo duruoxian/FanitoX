@@ -1,24 +1,24 @@
-# Fanito
+# FanitoX
 
-Windows / Linux 上的风扇调速与温度监控：托盘常驻，点开面板看温度曲线、风扇转速和占用最高的进程。
+Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**）：托盘常驻，点开面板看温度曲线、风扇转速和占用最高的进程。
 
 > macOS 应用 [Fanito](https://github.com/Seaony/Fanito)（作者 [Seaony](https://github.com/Seaony)，GPL-3.0）的重写版本。
 > 本项目沿用原版的功能与视觉设计，Windows 用 C# / WPF，Linux 用 C# / Avalonia，均基于 .NET 10 重新实现。非官方作品，与原作者无关，也未获其背书。
 
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey.svg)](#下载)
-[![release](https://img.shields.io/github/v/release/duruoxian/FanitoWin?label=release)](https://github.com/duruoxian/FanitoWin/releases/latest)
+[![release](https://img.shields.io/github/v/release/duruoxian/FanitoX?label=release)](https://github.com/duruoxian/FanitoX/releases/latest)
 
-*English: FanitoWin is an unofficial Windows / Linux reimplementation of [Fanito](https://github.com/Seaony/Fanito) for macOS. Both builds are self-contained and released under GPL-3.0.*
+*English: FanitoX is an unofficial Windows / Linux reimplementation of [Fanito](https://github.com/Seaony/Fanito) for macOS; the app itself is still called Fanito. Both builds are self-contained and released under GPL-3.0.*
 
 ## 下载
 
-两个平台共用同一个 Release：[**Releases → latest**](https://github.com/duruoxian/FanitoWin/releases/latest)
+两个平台共用同一个 Release：[**Releases → latest**](https://github.com/duruoxian/FanitoX/releases/latest)
 
 | 平台 | 安装包 | 怎么装 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [`Fanito-0.2.1-win-x64.zip`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
-| Linux x64 | [`Fanito-0.2.1-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoWin/releases/latest) | 解压，`./install.sh`，自带运行时 |
+| Windows 10 / 11 x64 | [`Fanito-0.2.1-win-x64.zip`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，运行 `Fanito.exe`，自带运行时 |
+| Linux x64 | [`Fanito-0.2.1-linux-x64.tar.gz`](https://github.com/duruoxian/FanitoX/releases/latest) | 解压，`./install.sh`，自带运行时 |
 
 <details>
 <summary>Windows 首次运行</summary>
