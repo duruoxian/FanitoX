@@ -1,0 +1,88 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- The page up / page down areas: clickable, but never painted. The thumb is all the bar shows. -->
+    <Style x:Key="ScrollPageButton" TargetType="RepeatButton">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Rectangle Fill="Transparent" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Applies to every ScrollViewer in the app. 8 DIP bar, 4 DIP pill, no arrows and no track; the pill
+         borrows the theme's secondary text colour, which reads on both the light and the dark panel. -->
+    <Style TargetType="ScrollBar">
+        <!-- The theme style clamps the bar to the system scrollbar width (17 DIP); lift that for both orientations. -->
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Width" Value="8" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <!-- Transparent, not null, so the wheel also scrolls with the pointer over the bar. -->
+                    <Grid Background="Transparent">
+                        <!-- The 8 DIP at each end keep the thumb clear of the panel's rounded corners. -->
+                        <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="0,8,0,8">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource ScrollPageButton}" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource ScrollPageButton}" />
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <!-- The thumb never gets shorter than 24 DIP, however long the content is. -->
+                                <Thumb x:Name="Thumb" Focusable="False" MinHeight="24">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <!-- The thumb is as wide as the bar, so there is something to grab; only the pill is painted. -->
+                                            <Grid Background="Transparent">
+                                                <Border x:Name="Pill" Width="4" HorizontalAlignment="Center"
+                                                        Background="{DynamicResource TextSecondary}" CornerRadius="2" Opacity="0.30" />
+                                            </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Pill" Property="Opacity" Value="0.50" />
+                                                </Trigger>
+                                                <Trigger Property="IsDragging" Value="True">
+                                                    <Setter TargetName="Pill" Property="Opacity" Value="0.65" />
+                                                </Trigger>
+                                                <!-- A Thumb has no orientation of its own; the bar's horizontal trigger below sets the tag. -->
+                                                <Trigger Property="Tag" Value="Horizontal">
+                                                    <Setter TargetName="Pill" Property="Width" Value="NaN" />
+                                                    <Setter TargetName="Pill" Property="Height" Value="4" />
+                                                    <Setter TargetName="Pill" Property="HorizontalAlignment" Value="Stretch" />
+                                                    <Setter TargetName="Pill" Property="VerticalAlignment" Value="Center" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Orientation" Value="Horizontal">
+                            <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                            <Setter TargetName="PART_Track" Property="Margin" Value="8,0,8,0" />
+                            <Setter TargetName="Thumb" Property="Tag" Value="Horizontal" />
+                            <Setter TargetName="Thumb" Property="MinHeight" Value="0" />
+                            <Setter TargetName="Thumb" Property="MinWidth" Value="24" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Width" Value="NaN" />
+                <Setter Property="Height" Value="8" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+</ResourceDictionary>

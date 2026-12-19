@@ -88,8 +88,17 @@ public static class ThemeManager
             Source = new Uri(light ? "pack://application:,,,/Theme/Light.xaml" : "pack://application:,,,/Theme/Dark.xaml", UriKind.Absolute),
         };
         var merged = Application.Current.Resources.MergedDictionaries;
-        merged.Clear();
-        merged.Add(dict);
+        // Take the theme's slot instead of emptying the list, so whatever else App.xaml merges stays in reach.
+        int index = -1;
+        for (int i = 0; i < merged.Count; i++)
+        {
+            if (merged[i].Source is Uri source && source.ToString().Contains("Theme/", StringComparison.Ordinal))
+                index = i;
+        }
+        if (index < 0)
+            merged.Add(dict);
+        else
+            merged[index] = dict;
         ThemeChanged?.Invoke();
     }
 
