@@ -101,7 +101,7 @@ jobs:
           # 别用 "^-rwx.* install.sh$"（路径是 .../install.sh，前面没有空格）。
           mode="$(tar tvzf "$stage.tar.gz" | awk '$NF ~ /install\.sh$/ { print $1; exit }')"
           case "$mode" in
-            -???x*) ;;
+            -??x*) ;;
             *) echo "::error::install.sh 在包里没有可执行位（权限字段：${mode:-未找到}）"; exit 1 ;;
           esac
 
