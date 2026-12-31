@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Fanito.Core;
@@ -22,6 +24,12 @@ public sealed class PanelWindow : Window, IDisposable
 
     private readonly SettingsContext _context;
     private readonly PanelView _panel = new();
+    private readonly MinimalPanelView _minimal = new();
+    private readonly DispatcherTimer _positionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private bool _dragging;
+    private PanelPlacement? _appliedPlacement;
+    private PanelStyle? _appliedStyle;
+    private Size _placedSize;
     private readonly DispatcherTimer _timer;
     private readonly CancellationTokenSource _stop = new();
     private readonly Timer _watchdog;
@@ -56,7 +64,27 @@ public sealed class PanelWindow : Window, IDisposable
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = PanelView.NarrowWidth;
         Height = 560;
-        Content = _panel;
+        Content = _settings.PanelStyle == PanelStyle.Detailed ? _panel : _minimal;
+
+        _minimal.SettingsRequested += OpenSettings;
+        _minimal.HideRequested += HidePanel;
+        _minimal.DetailedRequested += () => ChangeDisplay(s => s.PanelStyle = PanelStyle.Detailed);
+        _minimal.PinRequested += () => ChangeDisplay(s => s.KeepPanelOpen = !s.KeepPanelOpen);
+        KeyDown += (_, e) => { if (e.Key == Key.Escape) { HidePanel(); e.Handled = true; } };
+        Deactivated += (_, _) =>
+        {
+            SavePosition(endDrag: true);
+            if (!_settings.KeepPanelOpen) HidePanel();
+        };
+        AddHandler(PointerPressedEvent, OnDragHeader, RoutingStrategies.Bubble);
+        AddHandler(PointerReleasedEvent, (_, _) => SavePosition(endDrag: true), RoutingStrategies.Bubble, handledEventsToo: true);
+        PositionChanged += (_, _) =>
+        {
+            if (!_dragging) return;
+            _positionSaveTimer.Stop();
+            _positionSaveTimer.Start();
+        };
+        _positionSaveTimer.Tick += (_, _) => SavePosition();
 
         _panel.IsDemo = context.IsDemo;
         _panel.SettingsRequested += (_, _) => OpenSettings();
@@ -91,11 +119,59 @@ public sealed class PanelWindow : Window, IDisposable
         if (_disposed)
             return;
 
-        WindowPlacement.ShowNearCursor(this);
+        SavePosition(endDrag: true);
+        _settingsLoadedAt = DateTime.MinValue;
+        ReloadSettingsIfStale();
+        Show();
+        Render();
+        WindowPlacement.Place(this, _settings);
+        _appliedPlacement = _settings.PanelPlacement;
+        Activate();
         _ = RefreshAsync();
     }
 
-    public void HidePanel() => Hide();
+    public void HidePanel() { SavePosition(endDrag: true); Hide(); }
+
+    private void OnDragHeader(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || e.GetPosition(this).Y > 42)
+            return;
+        for (var source = e.Source as Control; source is not null; source = source.Parent as Control)
+            if (source is Button or RadioButton or ComboBox) return;
+        _dragging = true;
+        BeginMoveDrag(e);
+        _positionSaveTimer.Stop();
+        _positionSaveTimer.Start();
+    }
+
+    private void SavePosition(bool endDrag = false)
+    {
+        _positionSaveTimer.Stop();
+        if (!_dragging || _disposed) return;
+        // Native move loops may not deliver PointerReleased. Keep observing after a debounce save:
+        // a pause in the middle of a long drag must not lose its final position.
+        var latest = _context.Settings.Load();
+        latest.PanelPlacement = PanelPlacement.Remember;
+        latest.PanelX = Position.X;
+        latest.PanelY = Position.Y;
+        if (!_context.Settings.TrySave(latest, out var error))
+            _controlError = "保存面板位置失败：" + error;
+        _settings = latest;
+        _settingsLoadedAt = DateTime.Now;
+        if (endDrag) _dragging = false;
+    }
+
+    private void ChangeDisplay(Action<AppSettings> change)
+    {
+        SavePosition(endDrag: true);
+        var latest = _context.Settings.Load();
+        change(latest);
+        if (!_context.Settings.TrySave(latest, out var error))
+            _controlError = "保存显示设置失败：" + error;
+        _settings = latest;
+        _settingsLoadedAt = DateTime.Now;
+        Render();
+    }
 
     internal void ShowControlError(string message)
     {
@@ -196,12 +272,24 @@ public sealed class PanelWindow : Window, IDisposable
         // Rebuild visual series only when there is a visible consumer.
         if (_disposed || !IsVisible) return;
         var fans = _context.Fans;
+        bool detailed = _settings.PanelStyle == PanelStyle.Detailed;
+        var target = detailed ? (Control)_panel : _minimal;
+        if (!ReferenceEquals(Content, target)) Content = target;
+        string? status = string.Join(" · ", new[] { error, _controlError,
+            fans.IsProtected ? "温度过高或采样异常，已进入保护模式。" : null }
+            .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct());
+        if (status.Length == 0) status = null;
+        if (!detailed)
+        {
+            _minimal.Update(_snapshot, _settings, fans.Mode, _context.IsDemo, status);
+            FitToContent();
+            return;
+        }
         _panel.Fahrenheit = _settings.Fahrenheit;
         _panel.HiddenBlocks = _settings.HiddenBlocks;
         _panel.ManualSpeeds = _snapshot.Fans.ToDictionary(f => f.Id, f => (float?)fans.Percent ?? f.Percent ?? 50f);
         _panel.Mode = fans.Mode;
-        _panel.SensorError = error ?? _controlError ??
-            (fans.IsProtected ? "温度过高或采样异常，已进入保护模式。" : null);
+        _panel.SensorError = status;
         _panel.Update(_snapshot, _context.History.GetWindow(TimeSpan.FromMinutes(_rangeMinutes), _snapshot.Sample.Time));
         FitToContent();
     }
@@ -251,14 +339,38 @@ public sealed class PanelWindow : Window, IDisposable
         {
         }
 
+        if (_settings.PanelStyle != PanelStyle.Detailed)
+        {
+            Width = _settings.PanelStyle == PanelStyle.Strip ? 420 : 320;
+            _minimal.Measure(new Size(Width, double.PositiveInfinity));
+            Height = Math.Min(Math.Max(1, maxHeight), _minimal.DesiredSize.Height);
+            PositionAfterFit(current);
+            return;
+        }
+
         int chosen = _panel.ChooseLayout(maxHeight);
         _panel.ApplyLayout(chosen);
 
         var layout = _panel.CurrentLayout;
         Width = layout.Width;
         Height = Math.Min(Math.Max(1, maxHeight), Math.Max(200, _panel.NaturalHeight(layout.Width)));
-        if (current is not null)
-            WindowPlacement.Constrain(this, current);
+        PositionAfterFit(current);
+    }
+
+    private void PositionAfterFit(Avalonia.Platform.Screen? current)
+    {
+        var size = new Size(Width, Height);
+        bool anchored = _settings.PanelPlacement is PanelPlacement.TopLeft or PanelPlacement.TopRight
+            or PanelPlacement.BottomLeft or PanelPlacement.BottomRight;
+        if (!_dragging && (_appliedPlacement != _settings.PanelPlacement || _appliedStyle != _settings.PanelStyle
+            || anchored && size != _placedSize))
+        {
+            WindowPlacement.Place(this, _settings);
+            _appliedPlacement = _settings.PanelPlacement;
+            _appliedStyle = _settings.PanelStyle;
+            _placedSize = size;
+        }
+        else if (current is not null) WindowPlacement.Constrain(this, current);
     }
 
     private void OnRangeChanged(int minutes)
@@ -296,7 +408,15 @@ public sealed class PanelWindow : Window, IDisposable
         }
 
         var window = new SettingsWindow(_context);
-        window.Closed += (_, _) => _settingsWindow = null;
+        window.SettingsSaved += () =>
+        {
+            _dragging = false;
+            _positionSaveTimer.Stop();
+            _settingsLoadedAt = DateTime.MinValue;
+            ReloadSettingsIfStale();
+            Render();
+        };
+        window.Closed += (_, _) => { _settingsWindow = null; _settingsLoadedAt = DateTime.MinValue; ReloadSettingsIfStale(); Render(); };
         _settingsWindow = window;
         WindowPlacement.ShowNearCursor(window);
     }
@@ -340,6 +460,7 @@ public sealed class PanelWindow : Window, IDisposable
         _disposed = true;
 
         _timer.Stop();
+        _positionSaveTimer.Stop();
         _stop.Cancel();
         _watchdog.Dispose();
         _stop.Dispose();

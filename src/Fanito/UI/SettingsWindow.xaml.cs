@@ -9,6 +9,8 @@ namespace Fanito.UI;
 
 public partial class SettingsWindow : Window
 {
+    public event Action? DisplaySettingsChanged;
+
     private sealed class AlertRowUi
     {
         public CheckBox Box = null!;
@@ -46,11 +48,26 @@ public partial class SettingsWindow : Window
         _appliedTheme = _settings.Theme;
         _appliedInterval = _settings.RefreshIntervalMs;
         _ready = true;
+        Activated += (_, _) =>
+        {
+            // Tray actions can update the same settings while this window remains open.
+            _ready = false;
+            try
+            {
+                PanelStyleBox.SelectedIndex = (int)_settings.PanelStyle;
+                PanelPlacementBox.SelectedIndex = (int)_settings.PanelPlacement;
+                KeepPanelOpenBox.IsChecked = _settings.KeepPanelOpen;
+            }
+            finally { _ready = true; }
+        };
     }
 
     private void Load()
     {
         ThemeBox.SelectedIndex = (int)_settings.Theme;
+        PanelStyleBox.SelectedIndex = (int)_settings.PanelStyle;
+        PanelPlacementBox.SelectedIndex = (int)_settings.PanelPlacement;
+        KeepPanelOpenBox.IsChecked = _settings.KeepPanelOpen;
         int intervalIndex = Array.IndexOf(Intervals, _settings.RefreshIntervalMs);
         IntervalBox.SelectedIndex = intervalIndex >= 0 ? intervalIndex : Array.IndexOf(Intervals, 1000);
         UnitBox.SelectedIndex = _settings.Fahrenheit ? 1 : 0;
@@ -141,6 +158,15 @@ public partial class SettingsWindow : Window
         if (!_ready)
             return;
 
+        var panelStyle = (PanelStyle)Math.Clamp(PanelStyleBox.SelectedIndex, 0, 2);
+        var panelPlacement = (PanelPlacement)Math.Clamp(PanelPlacementBox.SelectedIndex, 0, 5);
+        bool keepPanelOpen = KeepPanelOpenBox.IsChecked == true;
+        bool displayChanged = _settings.PanelStyle != panelStyle
+            || _settings.PanelPlacement != panelPlacement
+            || _settings.KeepPanelOpen != keepPanelOpen;
+        _settings.PanelStyle = panelStyle;
+        _settings.PanelPlacement = panelPlacement;
+        _settings.KeepPanelOpen = keepPanelOpen;
         _settings.Theme = (Fanito.Core.ThemeMode)Math.Max(0, ThemeBox.SelectedIndex);
         if (IntervalBox.SelectedItem is ComboBoxItem { Tag: string intervalTag } && int.TryParse(intervalTag, out int interval))
             _settings.RefreshIntervalMs = interval;
@@ -174,6 +200,8 @@ public partial class SettingsWindow : Window
         }
 
         RequestSave();
+        if (displayChanged)
+            DisplaySettingsChanged?.Invoke();
     }
 
     /// <summary>Edits are debounced: dragging a curve fires dozens of changes a second.</summary>

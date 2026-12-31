@@ -1,6 +1,6 @@
 # FanitoX
 
-Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**）：托盘常驻，点开面板看温度曲线、风扇转速和占用最高的进程。
+Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**）：托盘常驻，默认用精简面板看实时温度、占用和风扇，可切换横条或带历史曲线的详细面板。
 
 > macOS 应用 [Fanito](https://github.com/Seaony/Fanito)（作者 [Seaony](https://github.com/Seaony)，GPL-3.0）的重写版本。
 > 本项目沿用原版的功能与视觉设计，Windows 用 C# / WPF，Linux 用 C# / Avalonia，均基于 .NET 10 重新实现。非官方作品，与原作者无关，也未获其背书。
@@ -33,6 +33,12 @@ Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**�
 </details>
 
 ## 截图
+
+当前开发分支提供三种展示样式。精简和横条只更新当前读数，跳过曲线和进程行更新；详细面板保留原有控制与历史。设置中可选托盘附近、四角或记住拖动位置，开启「保持显示」后失去焦点仍显示；按 Esc 隐藏。快捷菜单可切换样式和复制当前读数。Linux 的原生 Wayland 窗口位置仍由合成器决定，四角与记忆位置可能不生效。
+
+| Windows 精简 | Windows 深色横条 | Linux 精简 |
+| --- | --- | --- |
+| <img src="docs/panel-compact.png" alt="Windows 精简面板，演示数据" width="320"> | <img src="docs/panel-strip-dark.png" alt="Windows 深色横条，演示数据" width="440"> | <img src="docs/panel-linux-compact.png" alt="Linux 精简面板，演示数据" width="320"> |
 
 两个平台用同一套面板设计，图都是内置演示数据的离屏渲染结果；数值是演示数据、不是真机传感器读数。
 

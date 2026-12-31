@@ -304,6 +304,7 @@ public partial class App : Application
 
             Dispatcher.InvokeAsync(async () =>
             {
+                PanelStyle originalStyle = Settings.PanelStyle;
                 try
                 {
                     // Wait for the background sensor open, then let a few ticks land so the charts have a live tail.
@@ -321,12 +322,26 @@ public partial class App : Application
                     Panel.RenderOverflowToPng(Path.Combine(renderDir, "panel-scroll.png"), 420);
                     Panel.ProbeLayouts();
                     string[] names = { "general", "tray", "fans", "alerts" };
+                    Settings.PanelStyle = PanelStyle.Compact;
                     for (int tab = 0; tab < names.Length; tab++)
                         new SettingsWindow(tab).RenderToPng(Path.Combine(renderDir, $"settings-{names[tab]}.png"), new Size(604, 568));
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-compact.png"), PanelStyle.Compact);
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-strip.png"), PanelStyle.Strip);
+                    var unavailable = new Snapshot
+                    {
+                        Sample = new Sample { Time = DateTime.Now },
+                        SensorError = "传感器不可用，当前读数缺失",
+                        FanError = "风扇控制失败，已请求交还固件",
+                        FanNote = "保护状态：等待可靠温度读数",
+                    };
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-compact-warning.png"), PanelStyle.Compact, unavailable);
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-strip-warning.png"), PanelStyle.Strip, unavailable);
                     ThemeManager.Apply(Fanito.Core.ThemeMode.Dark);
                     Panel.RenderToPng(Path.Combine(renderDir, "panel-dark.png"));
                     Panel.RenderOverflowToPng(Path.Combine(renderDir, "panel-scroll-dark.png"), 420);
                     new SettingsWindow(2).RenderToPng(Path.Combine(renderDir, "settings-fans-dark.png"), new Size(604, 568));
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-compact-dark.png"), PanelStyle.Compact);
+                    Panel.RenderStyleToPng(Path.Combine(renderDir, "panel-strip-dark.png"), PanelStyle.Strip);
                     ThemeManager.Apply(Fanito.Core.ThemeMode.Light);
                 }
                 catch (Exception ex)
@@ -335,6 +350,7 @@ public partial class App : Application
                 }
                 finally
                 {
+                    Settings.PanelStyle = originalStyle;
                     // Whatever happened — including a failure in the delay — a render run must never stay alive.
                     FlushLog(1000);
                     Shutdown();
@@ -344,7 +360,7 @@ public partial class App : Application
 
         if (e.Args.Contains("--settings"))
             Dispatcher.InvokeAsync(ShowSettings, DispatcherPriority.ApplicationIdle);
-        else if (e.Args.Contains("--panel"))
+        else if (e.Args.Contains("--panel") || Settings.KeepPanelOpen && renderArg is null)
             Dispatcher.InvokeAsync(() => Panel.ShowNearTray(), DispatcherPriority.ApplicationIdle);
     }
 
@@ -388,6 +404,7 @@ public partial class App : Application
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(_settingsTab);
+            _settingsWindow.DisplaySettingsChanged += Panel.ApplyDisplaySettings;
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

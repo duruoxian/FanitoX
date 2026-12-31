@@ -193,6 +193,7 @@
 
         <TabControl x:Name="Tabs" Background="Transparent" BorderBrush="{DynamicResource PanelBorder}">
             <TabItem Header="常规">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="14,16" Width="420" HorizontalAlignment="Left">
                     <TextBlock Text="主题" Style="{StaticResource FieldLabel}" Margin="0" />
                     <ComboBox x:Name="ThemeBox" SelectionChanged="OnDirty">
@@ -213,8 +214,25 @@
                         <ComboBoxItem Content="摄氏 (°C)" />
                         <ComboBoxItem Content="华氏 (°F)" />
                     </ComboBox>
+                    <TextBlock Text="面板样式" Style="{StaticResource FieldLabel}" />
+                    <ComboBox x:Name="PanelStyleBox" SelectionChanged="OnDirty">
+                        <ComboBoxItem Content="精简" />
+                        <ComboBoxItem Content="详细" />
+                        <ComboBoxItem Content="横条" />
+                    </ComboBox>
+                    <TextBlock Text="面板位置" Style="{StaticResource FieldLabel}" />
+                    <ComboBox x:Name="PanelPlacementBox" SelectionChanged="OnDirty">
+                        <ComboBoxItem Content="托盘附近" />
+                        <ComboBoxItem Content="左上角" />
+                        <ComboBoxItem Content="右上角" />
+                        <ComboBoxItem Content="左下角" />
+                        <ComboBoxItem Content="右下角" />
+                        <ComboBoxItem Content="记住拖动位置" />
+                    </ComboBox>
+                    <CheckBox x:Name="KeepPanelOpenBox" Content="保持面板显示" Margin="0,14,0,0" Checked="OnDirty" Unchecked="OnDirty" />
                     <CheckBox x:Name="AutoStartBox" Content="登录时自动启动 Fanito" Margin="0,20,0,0" Checked="OnAutoStartChanged" Unchecked="OnAutoStartChanged" />
                 </StackPanel>
+                </ScrollViewer>
             </TabItem>
 
             <TabItem Header="托盘">

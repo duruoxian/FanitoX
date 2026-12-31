@@ -97,6 +97,7 @@
         </Style>
     </Window.Resources>
 
+    <Grid x:Name="SurfaceRoot">
     <Grid x:Name="LayoutRoot">
         <Grid.RowDefinitions>
             <!-- The footer keeps its own row: inside the ScrollViewer it scrolled out of sight on a 420 DIP
@@ -114,7 +115,7 @@
 
             <StackPanel>
                 <!-- 标题 + 风扇模式 -->
-                <Grid Height="26">
+                <Grid Height="26" Background="Transparent" MouseLeftButtonDown="OnHeaderDrag">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -225,9 +226,69 @@
         </Grid.ColumnDefinitions>
         <TextBlock x:Name="HoverInfo" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
         <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <Button Content="···" Style="{StaticResource FooterButton}" Height="26" Padding="8,5" Click="OnDisplayMenu" ToolTip="展示样式与快捷操作" Margin="0,0,8,0" />
             <Button Content="设置" Style="{StaticResource FooterButton}" Height="26" Click="OnSettingsClick" Margin="0,0,8,0" />
             <Button Content="退出" Style="{StaticResource FooterButton}" Height="26" Click="OnQuitClick" />
         </StackPanel>
     </Grid>
 </Grid>
+    <ScrollViewer x:Name="MinimalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+    <Border x:Name="MinimalRoot" Padding="18,14">
+        <StackPanel>
+            <Grid x:Name="MinimalHeader" Background="Transparent" MouseLeftButtonDown="OnHeaderDrag" Margin="0,0,0,18">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Fanito" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock x:Name="MinimalUnit" Text="°C" Foreground="{DynamicResource TextSecondary}" FontSize="11" Margin="10,3,0,0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="MinimalPin" Content="固定" Style="{StaticResource FooterButton}" Padding="8,3" Click="OnPinClick" ToolTip="保持显示，失去焦点时也不隐藏" Margin="0,0,5,0" />
+                    <Button Content="×" Style="{StaticResource FooterButton}" Padding="8,3" Click="OnHideClick" ToolTip="隐藏 (Esc)" />
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="MinimalTemperatures" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="CPU" FontSize="11" Foreground="{DynamicResource TextSecondary}" />
+                    <TextBlock x:Name="MinimalCpuTemp" Text="—" FontSize="38" FontWeight="SemiBold" Margin="-2,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <TextBlock Text="GPU" FontSize="11" Foreground="{DynamicResource TextSecondary}" />
+                    <TextBlock x:Name="MinimalGpuTemp" Text="—" FontSize="38" FontWeight="SemiBold" Margin="-2,2,0,0" />
+                </StackPanel>
+            </Grid>
+            <Border x:Name="MinimalSystem" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,1" Padding="0,12" Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="CPU" Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" /><TextBlock x:Name="MinimalCpuLoad" FontWeight="SemiBold" /></StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal"><TextBlock Text="内存" Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" /><TextBlock x:Name="MinimalMemory" FontWeight="SemiBold" /></StackPanel>
+                </Grid>
+            </Border>
+            <Grid x:Name="MinimalFans" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                <TextBlock Text="风扇" Foreground="{DynamicResource TextSecondary}" Margin="0,0,12,0" />
+                <TextBlock x:Name="MinimalFanValue" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <Grid x:Name="StripRow" Visibility="Collapsed" Background="Transparent" MouseLeftButtonDown="OnHeaderDrag">
+                <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="30" /></Grid.ColumnDefinitions>
+                <UniformGrid Columns="4">
+                    <StackPanel><TextBlock Text="温度" FontSize="10" Foreground="{DynamicResource TextSecondary}" /><TextBlock x:Name="StripTemp" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,0" /></StackPanel>
+                    <StackPanel><TextBlock Text="CPU" FontSize="10" Foreground="{DynamicResource TextSecondary}" /><TextBlock x:Name="StripCpu" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,0" /></StackPanel>
+                    <StackPanel><TextBlock Text="内存" FontSize="10" Foreground="{DynamicResource TextSecondary}" /><TextBlock x:Name="StripMemory" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,0" /></StackPanel>
+                    <StackPanel><TextBlock Text="风扇 · rpm / %" FontSize="10" Foreground="{DynamicResource TextSecondary}" /><TextBlock x:Name="StripFan" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,0" /></StackPanel>
+                </UniformGrid>
+                <Button x:Name="StripMenuButton" Grid.Column="1" Content="···" Style="{StaticResource FooterButton}" Padding="5,4" VerticalAlignment="Center" Click="OnDisplayMenu" ToolTip="样式、风扇模式、固定与设置" />
+            </Grid>
+            <TextBlock x:Name="MinimalNote" FontSize="11" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed" />
+            <TextBlock x:Name="MinimalError" FontSize="11" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
+            <Grid x:Name="MinimalFooter" Margin="0,14,0,0">
+                <TextBlock x:Name="MinimalMode" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="详细" Style="{StaticResource FooterButton}" Padding="10,4" Click="OnDetailedClick" Margin="0,0,6,0" />
+                    <Button Content="···" Style="{StaticResource FooterButton}" Padding="8,4" Click="OnDisplayMenu" ToolTip="样式、风扇模式、复制读数与设置" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </Border>
+    </ScrollViewer>
+    </Grid>
 </Window>

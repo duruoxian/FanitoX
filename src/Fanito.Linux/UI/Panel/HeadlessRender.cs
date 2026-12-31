@@ -70,6 +70,11 @@ internal static class HeadlessRender
         var snapshot = DemoSnapshotFactory.Create(DemoTick, FanMode.Auto);
         var history = DemoSnapshotFactory.CreateHistory(DemoWindow, snapshot.Sample.Time);
 
+        foreach (var style in new[] { PanelStyle.Compact, PanelStyle.Strip })
+        foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+            RenderMinimal(application, snapshot, style, theme, dir, error: null);
+        RenderMinimal(application, new Snapshot(), PanelStyle.Compact, ThemeVariant.Light, dir, "传感器不可用，已交回固件保护。");
+
         var shots = new (string File, ThemeVariant Theme, int Layout)[]
         {
             ("panel-linux.png", ThemeVariant.Light, 0),
@@ -204,6 +209,38 @@ internal static class HeadlessRender
 
     private static void Report(string file, double width, double height, string path)
         => Console.WriteLine($"render: {file}  {width:0}×{height:0} px  {new FileInfo(path).Length} bytes");
+
+    private static void RenderMinimal(Application app, Snapshot snapshot, PanelStyle style, ThemeVariant theme, string dir, string? error)
+    {
+        app.RequestedThemeVariant = theme;
+        double width = style == PanelStyle.Strip ? 420 : 320;
+        var view = new MinimalPanelView();
+        var window = new Window { Width = width, Height = 500, Content = view, SystemDecorations = SystemDecorations.None };
+        window.Show();
+        view.Update(snapshot, new AppSettings { PanelStyle = style }, FanMode.Auto, error is null, error);
+        Dispatcher.UIThread.RunJobs();
+        view.Measure(new Size(width, double.PositiveInfinity));
+        double height = Math.Ceiling(view.DesiredSize.Height);
+        view.Height = height;
+        window.Height = height;
+        view.Measure(new Size(width, height));
+        view.Arrange(new Rect(0, 0, width, height));
+        view.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        string file = $"panel-linux-{style.ToString().ToLowerInvariant()}{(theme == ThemeVariant.Dark ? "-dark" : "")}{(error is null ? "" : "-unavailable")}.png";
+        string path = Path.Combine(dir, file);
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)width, (int)height), new Vector(96, 96));
+        bitmap.Render(view);
+        bitmap.Save(path);
+        if (height > (style == PanelStyle.Strip ? 150 : 380))
+            throw new InvalidOperationException("Minimal panel exceeded its expected height.");
+        if (style == PanelStyle.Strip && view.FindControl<Control>("CompactReadings")!.IsVisible)
+            throw new InvalidOperationException("Strip should hide compact readings.");
+        if (error is not null && !view.FindControl<Control>("Warning")!.IsVisible)
+            throw new InvalidOperationException("Safety status must be visible in the compact panel.");
+        window.Close();
+        Report(file, width, height, path);
+    }
 
     private static (double Width, double Height) Render(
         Application application,

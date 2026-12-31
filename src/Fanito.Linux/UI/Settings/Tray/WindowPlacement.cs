@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
+using Fanito.Core;
 
 namespace Fanito.UI.Settings.Tray;
 
@@ -16,6 +17,40 @@ public static class WindowPlacement
 {
     private const int CursorOffset = 24;
     private const int EdgeMargin = 8;
+
+    /// <summary>Coordinates persisted in physical pixels; unavailable screens fall back to the primary.</summary>
+    public static void Place(Window window, AppSettings settings)
+    {
+        if (settings.PanelPlacement == PanelPlacement.Tray)
+        {
+            if (TargetPosition(window) is { } target) TrySetPosition(window, target);
+            return;
+        }
+        try
+        {
+            PixelPoint? remembered = settings.PanelX is double x && settings.PanelY is double y
+                ? new PixelPoint((int)x, (int)y) : null;
+            Screen? screen = settings.PanelPlacement == PanelPlacement.Remember && remembered is { } saved
+                ? window.Screens.ScreenFromPoint(saved) : null;
+            screen ??= CursorPosition() is { } cursor ? window.Screens.ScreenFromPoint(cursor) : null;
+            screen ??= window.Screens.Primary;
+            if (screen is null) return;
+            var area = screen.WorkingArea;
+            int width = (int)Math.Ceiling(window.Width * screen.Scaling);
+            int height = (int)Math.Ceiling(window.Height * screen.Scaling);
+            bool left = settings.PanelPlacement is PanelPlacement.TopLeft or PanelPlacement.BottomLeft;
+            bool top = settings.PanelPlacement is PanelPlacement.TopLeft or PanelPlacement.TopRight;
+            var point = settings.PanelPlacement == PanelPlacement.Remember && remembered is { } p
+                ? p : new PixelPoint(left ? area.X + EdgeMargin : area.Right - width - EdgeMargin,
+                    top ? area.Y + EdgeMargin : area.Bottom - height - EdgeMargin);
+            TrySetPosition(window, ConstrainPoint(point, area, width, height));
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or ArgumentException) { }
+    }
+
+    public static PixelPoint ConstrainPoint(PixelPoint point, PixelRect area, int width, int height)
+        => new(Math.Clamp(point.X, area.X + EdgeMargin, Math.Max(area.X + EdgeMargin, area.Right - width - EdgeMargin)),
+            Math.Clamp(point.Y, area.Y + EdgeMargin, Math.Max(area.Y + EdgeMargin, area.Bottom - height - EdgeMargin)));
 
     public static void ShowNearCursor(Window window)
     {

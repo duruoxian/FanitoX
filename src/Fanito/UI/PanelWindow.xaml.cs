@@ -75,7 +75,7 @@ public partial class PanelWindow : Window
     {
         InitializeComponent();
         _app = App.Current;
-        IsVisibleChanged += (_, _) => _app.Monitor.SetDetailDemand(IsVisible);
+        IsVisibleChanged += (_, _) => UpdateDetailDemand();
         _app.Monitor.SetDetailDemand(false);
         HeaderGlyph.Fill = Res<Brush>("TextPrimary");
 
@@ -96,6 +96,11 @@ public partial class PanelWindow : Window
         BuildLegend();
         HoverInfo.Text = "悬停曲线查看当时的读数";
         ApplyLayout(Layouts[0]);
+        ApplyDisplayStyle();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { HidePanel(); e.Handled = true; }
+        };
         _initialized = true;
 
         _app.Fans.ModeChanged += mode => Dispatcher.InvokeAsync(() => SyncMode(mode));
@@ -164,7 +169,11 @@ public partial class PanelWindow : Window
         _hiddenAt = DateTime.Now;
     }
 
-    private void OnDeactivated(object sender, EventArgs e) => HidePanel();
+    private void OnDeactivated(object sender, EventArgs e)
+    {
+        if (!_app.Settings.KeepPanelOpen && !_displayMenuOpen && !_dragging)
+            HidePanel();
+    }
 
     // The app keeps running in the tray, so the panel is only ever hidden: once closed, a Window cannot be
     // shown again. A shutdown close is not cancellable and goes through regardless.
@@ -187,23 +196,27 @@ public partial class PanelWindow : Window
     /// </summary>
     private void PositionNearCursor()
     {
+        if (_dragging)
+            return;
         // A refit while the panel is open (the content grew or shrank, or the layout changed) keeps that point:
         // the cursor is somewhere on the panel by then, and following it would slide the panel sideways.
-        var cursor = _anchor ?? WinForms.Cursor.Position;
+        var cursor = PlacementAnchor();
         var work = WinForms.Screen.FromPoint(cursor).WorkingArea;
         double scale = Native.DpiScaleAt(cursor.X, cursor.Y);
         double workLeft = work.Left / scale, workTop = work.Top / scale;
         double workRight = work.Right / scale, workBottom = work.Bottom / scale;
 
         double maxHeight = Math.Max(120, workBottom - workTop - 16);
-        _layout = ChooseLayout(maxHeight);
-        Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
-        _fitContent = NaturalHeight(Width);
+        if (_app.Settings.PanelStyle == PanelStyle.Detailed)
+        {
+            _layout = ChooseLayout(maxHeight);
+            Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
+        }
+        else
+            Width = _app.Settings.PanelStyle == PanelStyle.Strip ? 440 : 320;
+        _fitContent = ActiveNaturalHeight(Width);
         Height = Math.Min(maxHeight, Math.Ceiling(_fitContent));
-
-        double left = Math.Clamp(cursor.X / scale - Width + 24, workLeft + 8, Math.Max(workLeft + 8, workRight - Width - 8));
-        Left = left;
-        Top = Math.Max(workTop + 8, workBottom - Height - 8);
+        PlaceWithinWorkArea(cursor, scale, workLeft, workTop, workRight, workBottom);
     }
 
     // ---- fitting the screen --------------------------------------------------------------------------------
@@ -476,6 +489,8 @@ public partial class PanelWindow : Window
     /// <summary>Lays the panel out with the given layout, without the demo note, and renders it to a PNG.</summary>
     public void RenderToPng(string path, int layout = 0)
     {
+        _app.Settings.PanelStyle = PanelStyle.Detailed;
+        ApplyDisplayStyle();
         Update(_app.Monitor.Latest);
         // The demo banner is true but noisy in a screenshot; the README caption says the data is demo data.
         HeaderNote.Visibility = Visibility.Collapsed;
@@ -496,6 +511,8 @@ public partial class PanelWindow : Window
     /// <summary>Renders the panel squeezed to <paramref name="height"/> with its scrollbar, to check the fallback for very short screens.</summary>
     public void RenderOverflowToPng(string path, double height)
     {
+        _app.Settings.PanelStyle = PanelStyle.Detailed;
+        ApplyDisplayStyle();
         Update(_app.Monitor.Latest);
         HeaderNote.Visibility = Visibility.Collapsed;
         ErrorNote.Visibility = Visibility.Collapsed;
@@ -518,6 +535,15 @@ public partial class PanelWindow : Window
         var settings = _app.Settings;
         bool f = settings.Fahrenheit;
 
+        ApplyDisplayStyle();
+        if (settings.PanelStyle != PanelStyle.Detailed)
+        {
+            UpdateMinimal(snapshot);
+            if (IsVisible && Math.Abs(ActiveNaturalHeight(Width) - _fitContent) > 2)
+                PositionNearCursor();
+            return;
+        }
+
         bool controllable = snapshot.HasControllableFan;
         ModeBar.IsEnabled = controllable;
         ModeBar.Opacity = controllable ? 1.0 : 0.45;
@@ -528,6 +554,8 @@ public partial class PanelWindow : Window
                 : _app.NoElevate
                     ? "普通权限运行：没有 CPU 温度和功耗"
                     : snapshot.FanNote ?? (controllable ? "" : "风扇由固件管理，只能监控");
+        if (_app.Fans.ProtectionActive)
+            note = string.IsNullOrEmpty(note) ? "保护模式：已请求全速散热" : note + " · 保护模式：已请求全速散热";
         // The first sentence has to fit on one line; whatever follows goes into the tooltip.
         int sentenceEnd = note.IndexOf('。');
         HeaderNote.Text = sentenceEnd >= 0 ? note[..sentenceEnd] : note;

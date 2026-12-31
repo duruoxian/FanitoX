@@ -36,6 +36,9 @@ public partial class SettingsView : UserControl
     private bool _suppress;
     private bool _yieldedByDetection;
     private bool _scanning;
+    private PanelStyle _loadedPanelStyle;
+    private PanelPlacement _loadedPanelPlacement;
+    private bool _loadedKeepPanel;
 
     public SettingsView()
     {
@@ -45,6 +48,7 @@ public partial class SettingsView : UserControl
 
     /// <summary>刷新间隔变了。外壳（监控循环）订阅它重新设定采集周期。</summary>
     public event Action<int>? RefreshIntervalChanged;
+    public event Action? SettingsSaved;
 
     public void Attach(SettingsContext context)
     {
@@ -54,6 +58,7 @@ public partial class SettingsView : UserControl
         _context = context;
         _arbitration = new FanArbitration(context.Fans, context.Settings);
         _settings = context.Settings.Load();
+        SyncDisplayControls();
 
         // 设置文件损坏时不再静默：原文件已改名为 *.corrupt-*，这里把原因显示出来。
         if (context.Settings.LastError is { } loadError)
@@ -69,6 +74,9 @@ public partial class SettingsView : UserControl
             AlertSwitch.IsChecked = _settings.CpuTemperature.Enabled;
             ThresholdInput.Value = ClampThreshold(_settings.CpuTemperature.Limit);
             SyncIntervalSelection();
+            PanelStyleCombo.SelectedIndex = (int)_settings.PanelStyle;
+            PanelPlacementCombo.SelectedIndex = (int)_settings.PanelPlacement;
+            KeepPanelCheck.IsChecked = _settings.KeepPanelOpen;
         }
         finally
         {
@@ -99,6 +107,46 @@ public partial class SettingsView : UserControl
     }
 
     // ---------------------------------------------------------------- 主题
+
+    public void RefreshDisplayOptions()
+    {
+        if (_context is null) return;
+        var latest = _context.Settings.Load();
+        _settings.PanelStyle = latest.PanelStyle;
+        _settings.PanelPlacement = latest.PanelPlacement;
+        _settings.KeepPanelOpen = latest.KeepPanelOpen;
+        _settings.PanelX = latest.PanelX;
+        _settings.PanelY = latest.PanelY;
+        SyncDisplayControls();
+    }
+
+    private void SyncDisplayControls()
+    {
+        bool suppressed = _suppress;
+        _suppress = true;
+        try
+        {
+            PanelStyleCombo.SelectedIndex = (int)(_loadedPanelStyle = _settings.PanelStyle);
+            PanelPlacementCombo.SelectedIndex = (int)(_loadedPanelPlacement = _settings.PanelPlacement);
+            KeepPanelCheck.IsChecked = _loadedKeepPanel = _settings.KeepPanelOpen;
+        }
+        finally { _suppress = suppressed; }
+    }
+
+    private void OnDisplayChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppress || _context is null || PanelStyleCombo.SelectedIndex < 0 || PanelPlacementCombo.SelectedIndex < 0) return;
+        _settings.PanelStyle = (PanelStyle)PanelStyleCombo.SelectedIndex;
+        _settings.PanelPlacement = (PanelPlacement)PanelPlacementCombo.SelectedIndex;
+        SaveNow("显示设置已保存");
+    }
+
+    private void OnKeepPanelChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_suppress || _context is null) return;
+        _settings.KeepPanelOpen = KeepPanelCheck.IsChecked == true;
+        SaveNow("显示设置已保存");
+    }
 
     private void ApplyTheme(ThemeMode mode)
     {
@@ -543,8 +591,18 @@ public partial class SettingsView : UserControl
 
         try
         {
+            // The panel can change display options while the settings page is still open.
+            // Rebase unchanged fields and always preserve the latest dragged position.
+            var latest = _context.Settings.Load();
+            if (_settings.PanelStyle == _loadedPanelStyle) _settings.PanelStyle = latest.PanelStyle;
+            if (_settings.PanelPlacement == _loadedPanelPlacement) _settings.PanelPlacement = latest.PanelPlacement;
+            if (_settings.KeepPanelOpen == _loadedKeepPanel) _settings.KeepPanelOpen = latest.KeepPanelOpen;
+            _settings.PanelX = latest.PanelX;
+            _settings.PanelY = latest.PanelY;
             if (_context.Settings.TrySave(_settings, out string? error))
             {
+                SyncDisplayControls();
+                SettingsSaved?.Invoke();
                 if (message is not null)
                     SetStatus(message);
             }

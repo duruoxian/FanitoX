@@ -39,6 +39,27 @@ public enum ThemeMode
     Dark,
 }
 
+public enum PanelStyle { Compact, Detailed, Strip }
+public enum PanelPlacement { Tray, TopLeft, TopRight, BottomLeft, BottomRight, Remember }
+
+public sealed class DisplayEnumConverter<T> : JsonConverter<T> where T : struct, Enum
+{
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String
+            && Enum.TryParse<T>(reader.GetString(), true, out var named) && Enum.IsDefined(named)) return named;
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int number))
+        {
+            var value = (T)Enum.ToObject(typeof(T), number);
+            if (Enum.IsDefined(value)) return value;
+        }
+        reader.Skip();
+        return default;
+    }
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        => writer.WriteStringValue(value.ToString());
+}
+
 public sealed class FanCurvePoint
 {
     public float Temp { get; set; }
@@ -112,6 +133,13 @@ public sealed class AlertRule
 /// </summary>
 public sealed class AppSettings
 {
+    [JsonConverter(typeof(DisplayEnumConverter<PanelStyle>))]
+    public PanelStyle PanelStyle { get; set; } = PanelStyle.Compact;
+    [JsonConverter(typeof(DisplayEnumConverter<PanelPlacement>))]
+    public PanelPlacement PanelPlacement { get; set; } = PanelPlacement.Tray;
+    public bool KeepPanelOpen { get; set; }
+    public double? PanelX { get; set; }
+    public double? PanelY { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
     public int RefreshIntervalMs { get; set; } = 1000;
     public bool LaunchAtLogin { get; set; }
@@ -245,6 +273,11 @@ public sealed class AppSettings
 
     public void Normalize()
     {
+        if (!Enum.IsDefined(PanelStyle)) PanelStyle = PanelStyle.Compact;
+        if (!Enum.IsDefined(PanelPlacement)) PanelPlacement = PanelPlacement.Tray;
+        if (PanelX is not double x || PanelY is not double y || !double.IsFinite(x) || !double.IsFinite(y)
+            || x < int.MinValue || x > int.MaxValue || y < int.MinValue || y > int.MaxValue)
+            PanelX = PanelY = null;
         Curves ??= new();
         ManualSpeeds ??= new();
         HiddenBlocks ??= new();

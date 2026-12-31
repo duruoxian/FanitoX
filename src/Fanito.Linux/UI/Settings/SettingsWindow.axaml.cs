@@ -8,6 +8,7 @@ namespace Fanito.UI.Settings;
 /// </summary>
 public partial class SettingsWindow : Window
 {
+    public event Action? SettingsSaved;
     public SettingsWindow()
     {
         InitializeComponent();
@@ -18,6 +19,8 @@ public partial class SettingsWindow : Window
     {
         Context = context;
         View.Attach(context);
+        View.SettingsSaved += () => SettingsSaved?.Invoke();
+        Activated += (_, _) => View.RefreshDisplayOptions();
     }
 
     /// <summary>设置页依赖的接口集合；XAML 设计器构造时可能为 null。</summary>

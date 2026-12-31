@@ -279,6 +279,21 @@
         <StackPanel Spacing="9">
           <TextBlock Classes="CardTitle" Text="外观" />
 
+          <TextBlock Classes="FieldLabel" Text="面板样式" />
+          <ComboBox x:Name="PanelStyleCombo" SelectionChanged="OnDisplayChanged">
+            <ComboBoxItem Content="精简 · 当前读数" />
+            <ComboBoxItem Content="详细 · 曲线与控制" />
+            <ComboBoxItem Content="横条 · 屏幕边缘" />
+          </ComboBox>
+          <TextBlock Classes="FieldLabel" Text="面板位置" />
+          <ComboBox x:Name="PanelPlacementCombo" SelectionChanged="OnDisplayChanged">
+            <ComboBoxItem Content="托盘附近" /><ComboBoxItem Content="左上角" />
+            <ComboBoxItem Content="右上角" /><ComboBoxItem Content="左下角" />
+            <ComboBoxItem Content="右下角" /><ComboBoxItem Content="记住位置" />
+          </ComboBox>
+          <CheckBox x:Name="KeepPanelCheck" Content="保持显示，失去焦点仍保留面板" IsCheckedChanged="OnKeepPanelChanged" />
+          <TextBlock Classes="CardHint" Text="拖动标题可记住位置，Esc 隐藏。Wayland 下位置由桌面合成器决定。" />
+
           <TextBlock Classes="FieldLabel" Text="主题" />
           <StackPanel Orientation="Horizontal" Spacing="4">
             <Button x:Name="ThemeSystemButton" Classes="Segment" Tag="System" Content="跟随系统" Click="OnThemeChanged" />

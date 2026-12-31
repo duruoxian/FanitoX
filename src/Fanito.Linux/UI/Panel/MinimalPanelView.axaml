@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Fanito.UI.Panel.MinimalPanelView"
+             FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="12"
+             Foreground="{DynamicResource TextPrimary}">
+  <UserControl.Styles>
+    <Style Selector="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="Padding" Value="7,3" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="MinHeight" Value="24" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+  </UserControl.Styles>
+  <Border x:Name="Surface" Background="{DynamicResource Background}" BorderBrush="{DynamicResource PanelBorder}"
+          BorderThickness="1" CornerRadius="12" Padding="16,12">
+    <StackPanel Spacing="9">
+      <Grid x:Name="Header" ColumnDefinitions="*,Auto">
+        <TextBlock Text="Fanito" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="PinButton" Content="固定" ToolTip.Tip="固定面板，失去焦点仍显示" />
+          <Button x:Name="ExpandButton" Content="详细" />
+          <Button x:Name="HideButton" Content="×" ToolTip.Tip="隐藏 (Esc)" />
+        </StackPanel>
+      </Grid>
+      <Grid x:Name="CompactReadings" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
+        <StackPanel Spacing="1">
+          <TextBlock Classes="label" Text="CPU 温度" />
+          <TextBlock x:Name="CpuTemperature" FontSize="36" FontWeight="Light" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="1">
+          <TextBlock Classes="label" Text="GPU 温度" />
+          <TextBlock x:Name="GpuTemperature" FontSize="36" FontWeight="Light" />
+        </StackPanel>
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Height="1" Background="{DynamicResource Divider}" Margin="0,7,0,9" />
+        <TextBlock x:Name="CpuUsage" Grid.Row="2" />
+        <TextBlock x:Name="MemoryUsage" Grid.Row="2" Grid.Column="1" />
+      </Grid>
+      <Grid x:Name="StripReadings" IsVisible="False" ColumnDefinitions="*,*,*,*,Auto">
+        <StackPanel Spacing="3"><TextBlock Classes="label" Text="温度" /><TextBlock x:Name="StripTemperature" FontSize="20" /></StackPanel>
+        <StackPanel Grid.Column="1" Spacing="3"><TextBlock Classes="label" Text="CPU" /><TextBlock x:Name="StripCpu" FontSize="20" /></StackPanel>
+        <StackPanel Grid.Column="2" Spacing="3"><TextBlock Classes="label" Text="内存" /><TextBlock x:Name="StripMemory" FontSize="20" /></StackPanel>
+        <StackPanel Grid.Column="3" Spacing="3"><TextBlock x:Name="StripFanLabel" Classes="label" Text="风扇 rpm" /><TextBlock x:Name="StripFan" FontSize="20" /></StackPanel>
+        <Button x:Name="MenuButton" Grid.Column="4" Content="⋯" VerticalAlignment="Center" ToolTip.Tip="显示面板菜单" />
+      </Grid>
+      <TextBlock x:Name="FanReadings" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" />
+      <TextBlock x:Name="Status" FontSize="11" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" />
+      <Border x:Name="Warning" IsVisible="False" BorderBrush="{DynamicResource Danger}" BorderThickness="1" CornerRadius="6" Padding="8,6">
+        <TextBlock x:Name="WarningText" FontSize="11" TextWrapping="Wrap" />
+      </Border>
+      <Grid x:Name="Footer" ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="ModeText" Classes="label" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="CopyButton" Content="复制读数" />
+          <Button x:Name="SettingsButton" Content="设置" />
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </Border>
+</UserControl>

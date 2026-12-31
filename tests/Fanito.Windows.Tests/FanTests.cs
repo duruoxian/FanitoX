@@ -87,6 +87,8 @@ internal static class FanTests
         clock.Tick();
         snapshot = Frame(clock, 95);
         Expect(58);
+        Check(controller.ProtectionActive, "protection status must be visible without changing it");
+        Check(controller.ProtectionActive, "duplicate status reads must not consume recovery frames");
         clock.Tick();
         snapshot = Frame(clock, null);
         Expect(58);
@@ -97,6 +99,7 @@ internal static class FanTests
         clock.Tick();
         snapshot = Frame(clock, 70);
         Expect(29);
+        Check(!controller.ProtectionActive, "protection status must clear after distinct recovery frames");
         clock.Tick();
         snapshot = Frame(clock, 60, 98);
         Expect(58);

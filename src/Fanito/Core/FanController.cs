@@ -45,6 +45,12 @@ public sealed class FanController : IDisposable
 
     public event Action<FanMode>? ModeChanged;
 
+    /// <summary>Read-only presentation state; querying it never changes the protection hysteresis.</summary>
+    public bool ProtectionActive
+    {
+        get { lock (_sync) return _protect && !_released && _mode != FanMode.Auto; }
+    }
+
     public FanController(Settings settings, MonitorService monitor)
         : this(settings, () => monitor.Latest,
             () => monitor.Source is RealSource real ? real.Controls : NoControls, () => DateTime.Now)

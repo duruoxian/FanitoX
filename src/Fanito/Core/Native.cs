@@ -54,6 +54,10 @@ internal static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -71,7 +75,7 @@ internal static class Native
     internal static double DpiScaleAt(int x, int y)
     {
         var pt = new POINT { X = x, Y = y };
-        IntPtr monitor = MonitorFromPoint(pt, 1);
+        IntPtr monitor = MonitorFromPoint(pt, 2); // MONITOR_DEFAULTTONEAREST, as Screen.FromPoint uses.
         if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out uint dx, out _) == 0 && dx > 0)
             return dx / 96.0;
         return 1.0;
