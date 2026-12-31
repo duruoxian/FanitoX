@@ -30,10 +30,7 @@ public static class WindowPlacement
         {
             PixelPoint? remembered = settings.PanelX is double x && settings.PanelY is double y
                 ? new PixelPoint((int)x, (int)y) : null;
-            Screen? screen = settings.PanelPlacement == PanelPlacement.Remember && remembered is { } saved
-                ? window.Screens.ScreenFromPoint(saved) : null;
-            screen ??= CursorPosition() is { } cursor ? window.Screens.ScreenFromPoint(cursor) : null;
-            screen ??= window.Screens.Primary;
+            Screen? screen = PanelScreen(window, settings);
             if (screen is null) return;
             var area = screen.WorkingArea;
             int width = (int)Math.Ceiling(window.Width * screen.Scaling);
@@ -46,6 +43,15 @@ public static class WindowPlacement
             TrySetPosition(window, ConstrainPoint(point, area, width, height));
         }
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException or ArgumentException) { }
+    }
+
+    internal static Screen? PanelScreen(Window window, AppSettings settings)
+    {
+        Screen? screen = settings.PanelPlacement == PanelPlacement.Remember
+            && settings.PanelX is double x && settings.PanelY is double y
+            ? window.Screens.ScreenFromPoint(new PixelPoint((int)x, (int)y)) : null;
+        screen ??= CursorPosition() is { } cursor ? window.Screens.ScreenFromPoint(cursor) : null;
+        return screen ?? window.Screens.Primary;
     }
 
     public static PixelPoint ConstrainPoint(PixelPoint point, PixelRect area, int width, int height)

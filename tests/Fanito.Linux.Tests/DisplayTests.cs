@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Fanito.Core;
+using Fanito.UI.Chrome;
 using Fanito.UI.Settings.Tray;
 
 internal static class DisplayTests
@@ -36,6 +37,14 @@ internal static class DisplayTests
             "Remembered position should remain inside a negative-origin work area.");
         Verify(WindowPlacement.ConstrainPoint(new PixelPoint(500, 500), new PixelRect(0, 0, 200, 100), 420, 250) == new PixelPoint(8, 8),
             "Oversized panels need a stable screen origin.");
+        var limits = PanelSizeLimits.FromWorkArea(new PixelRect(-800, -200, 800, 600), 2);
+        Verify(limits.FitWidth(420) == 376 && limits.FitHeight(900) == 276,
+            "High-DPI small screens must constrain the window size, not just its origin.");
+        Verify(limits.FitWidth(320) == 320,
+            "A compact panel that fits must keep its natural width.");
+        var tiny = PanelSizeLimits.FromWorkArea(new PixelRect(0, 0, 20, 20), 2);
+        Verify(tiny.FitWidth(420) == 1 && tiny.FitHeight(100) == 1,
+            "Extremely small work areas must produce positive bounded dimensions.");
         Console.WriteLine("Display settings migration and placement tests passed.");
     }
 }

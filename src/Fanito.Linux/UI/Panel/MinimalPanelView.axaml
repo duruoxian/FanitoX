@@ -16,7 +16,8 @@
       <Setter Property="FontSize" Value="11" />
     </Style>
   </UserControl.Styles>
-  <Border x:Name="Surface" Background="{DynamicResource Background}" BorderBrush="{DynamicResource PanelBorder}"
+  <ScrollViewer x:Name="SurfaceScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+  <Border x:Name="Surface" Width="320" Background="{DynamicResource Background}" BorderBrush="{DynamicResource PanelBorder}"
           BorderThickness="1" CornerRadius="12" Padding="16,12">
     <Grid RowDefinitions="Auto,*,Auto">
       <Grid x:Name="Header" ColumnDefinitions="*,Auto" Margin="0,0,0,9">
@@ -68,4 +69,5 @@
       </Grid>
     </Grid>
   </Border>
+  </ScrollViewer>
 </UserControl>

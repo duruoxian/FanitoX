@@ -34,7 +34,7 @@ Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**�
 
 ## 截图
 
-当前开发分支提供三种展示样式。精简和横条只更新当前读数，跳过曲线和进程行更新；详细面板保留原有控制与历史。设置中可选托盘附近、四角或记住拖动位置，开启「保持显示」后失去焦点仍显示；按 Esc 隐藏。快捷菜单可切换样式和复制当前读数。Linux 的原生 Wayland 窗口位置仍由合成器决定，四角与记忆位置可能不生效。
+当前开发分支提供三种展示样式。精简和横条只更新当前读数，跳过曲线和进程行更新；详细面板首次打开时才创建图表和详细控件，后续切换复用。历史记录、保护和提醒仍持续采样。设置中可选托盘附近、四角或记住拖动位置；拖动面板顶部会自动记住位置。开启「保持显示」后失去焦点仍显示，按 Esc 隐藏。快捷菜单可切换样式、风扇模式和复制当前读数，错误与保护提示也会保留在小面板中。Linux 的原生 Wayland 窗口位置仍由合成器决定，四角与记忆位置可能不生效。
 
 | Windows 精简 | Windows 深色横条 | Linux 精简 |
 | --- | --- | --- |
@@ -208,8 +208,11 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 ```sh
 dotnet run --project tests/Fanito.Windows.Tests -c Release
 dotnet run --project tests/Fanito.Linux.Tests -c Release
+dotnet run --project src/Fanito -c Release -- --demo --render-dir=artifacts/render-windows
 dotnet run --project src/Fanito.Linux -c Release -- --demo --render-dir artifacts/render
 ```
+
+Windows 离屏渲染还会检查详细控件延迟创建、切换后复用、风扇档位保持，以及窄屏长错误的双向滚动；任何断言或渲染失败都会返回非零退出码。这些检查使用演示数据，没有验证真实鼠标、键盘、失焦行为、多屏 DPI 切换或硬件。上面的历史实机记录不代表本开发分支新增功能已完成实机验证。
 
 Windows 资源采样使用独立的演示实例、设置和日志，不访问硬件；普通演示和真实实例可继续运行。先构建当前 Windows 项目，再从 PowerShell 执行：
 
@@ -218,6 +221,6 @@ Windows 资源采样使用独立的演示实例、设置和日志，不访问硬
 ./scripts/measure-resources.ps1 -Executable ./src/Fanito/bin/Release/net10.0-windows/Fanito.exe -View Compact -DurationSeconds 300 -Output artifacts/compact.json
 ```
 
-`-View` 支持 `Hidden`、`Compact`、`Strip`、`Detailed`，默认预热 15 秒、每 5 秒记录 CPU、私有内存、工作集、句柄和线程。CPU 百分比按全部逻辑处理器归一化。JSON 报告会记录真实窗口可见性与详细视图是否已创建；隐藏、精简与横条启动不应创建详细图表。逐条样本同时写入 `.samples.jsonl`，长时间观察中途也能核查进度；只有采样结束且独立实例正常退出、日志没有应用错误时才标记为 `completed`。报告给出私有内存首尾差与句柄变化，不能只用启动后的短时增长判断泄漏。
+`-View` 支持 `Hidden`、`Compact`、`Strip`、`Detailed`，默认预热 15 秒、每 5 秒记录 CPU、私有内存、工作集、句柄和线程。CPU 百分比按全部逻辑处理器归一化。JSON 报告会核对应用启动时自报的窗口可见性与详细视图是否已创建；隐藏、精简与横条启动不应创建详细图表。这是启动状态核对，不能证明窗口在整个采样期间持续可见或能接受真实输入。逐条样本同时写入 `.samples.jsonl`，长时间观察中途也能核查进度；只有采样结束且独立实例正常退出、日志没有应用错误时才标记为 `completed`。报告给出私有内存首尾差与句柄变化，不能只用启动后的短时增长判断泄漏。
 
 每次使用随机 `--demo-session=<32位GUID>`，数据保留在 `%LOCALAPPDATA%/Fanito/demo-sessions/<GUID>` 供复查；可手动配合 `--demo-view=Compact`、`--demo-placement=TopRight` 做隔离交互检查。脚本仅停止自己启动的进程，不使用全局 `--exit`，也拒绝启动尚不支持隔离参数的旧构建。演示采样不包含真实传感器与驱动开销，结果只适用于所测机器、显示缩放、样式与测试时长。

@@ -142,6 +142,8 @@ public sealed class PanelWindow : Window, IDisposable
         SavePosition(endDrag: true);
         _settingsLoadedAt = DateTime.MinValue;
         ReloadSettingsIfStale();
+        _appliedPlacement = null;
+        _appliedStyle = null;
         Show();
         Render();
         WindowPlacement.Place(this, _settings);
@@ -346,14 +348,18 @@ public sealed class PanelWindow : Window, IDisposable
             return;
 
         double maxHeight = 900;
+        var limits = new PanelSizeLimits(double.PositiveInfinity, maxHeight);
         Avalonia.Platform.Screen? current = null;
         try
         {
-            current = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            bool willPlace = !_dragging && (_appliedPlacement != _settings.PanelPlacement || _appliedStyle != _settings.PanelStyle);
+            current = (willPlace ? WindowPlacement.PanelScreen(this, _settings) : null)
+                ?? Screens.ScreenFromWindow(this) ?? Screens.Primary;
             if (current is { } screen)
             {
                 double scale = screen.Scaling <= 0 ? 1 : screen.Scaling;
-                maxHeight = screen.WorkingArea.Height / scale - 24;
+                limits = PanelSizeLimits.FromWorkArea(screen.WorkingArea, scale);
+                maxHeight = limits.Height;
             }
         }
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException or ArgumentException)
@@ -362,9 +368,9 @@ public sealed class PanelWindow : Window, IDisposable
 
         if (_settings.PanelStyle != PanelStyle.Detailed)
         {
-            Width = _settings.PanelStyle == PanelStyle.Strip ? 420 : 320;
+            Width = limits.FitWidth(_settings.PanelStyle == PanelStyle.Strip ? 420 : 320);
             _minimal.Measure(new Size(Width, double.PositiveInfinity));
-            Height = Math.Min(Math.Max(1, maxHeight), _minimal.DesiredSize.Height);
+            Height = limits.FitHeight(_minimal.DesiredSize.Height);
             PositionAfterFit(current);
             return;
         }

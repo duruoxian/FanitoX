@@ -51,6 +51,9 @@ public partial class MinimalPanelView : UserControl
     public void Update(Snapshot snapshot, AppSettings settings, FanMode mode, bool demo, string? error)
     {
         bool strip = settings.PanelStyle == PanelStyle.Strip;
+        // Keep wrapped errors at a readable natural width. A smaller window scrolls the
+        // whole surface horizontally, including header/footer buttons and the strip menu.
+        Surface.Width = strip ? 420 : 320;
         Header.IsVisible = Footer.IsVisible = !strip;
         Surface.Padding = strip ? new Thickness(14, 8) : new Thickness(16, 12);
         CompactReadings.IsVisible = !strip;

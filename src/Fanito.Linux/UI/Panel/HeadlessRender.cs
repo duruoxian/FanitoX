@@ -69,6 +69,7 @@ internal static class HeadlessRender
         }
 
         VerifyLazyDetailedView();
+        VerifyNarrowMinimalViews(dir);
         var snapshot = DemoSnapshotFactory.Create(DemoTick, FanMode.Auto);
         var history = DemoSnapshotFactory.CreateHistory(DemoWindow, snapshot.Sample.Time);
 
@@ -254,6 +255,58 @@ internal static class HeadlessRender
 
     private static void Report(string file, double width, double height, string path)
         => Console.WriteLine($"render: {file}  {width:0}×{height:0} px  {new FileInfo(path).Length} bytes");
+
+    private static void VerifyNarrowMinimalViews(string directory)
+    {
+        const double width = 230, height = 170;
+        string message = string.Concat(Enumerable.Repeat("传感器不可用，请检查设备连接与读取权限。", 40));
+        foreach (var style in new[] { PanelStyle.Compact, PanelStyle.Strip })
+        {
+            var view = new MinimalPanelView();
+            var window = new Window
+            {
+                Width = width, Height = height, Content = view,
+                SystemDecorations = SystemDecorations.None,
+            };
+            window.Show();
+            try
+            {
+                view.Update(new Snapshot(), new AppSettings { PanelStyle = style }, FanMode.Auto, false, message);
+                view.Measure(new Size(width, height));
+                view.Arrange(new Rect(0, 0, width, height));
+                view.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                var surface = view.FindControl<ScrollViewer>("SurfaceScroll")!;
+                var body = view.FindControl<ScrollViewer>("BodyScroll")!;
+                double naturalWidth = style == PanelStyle.Strip ? 420 : 320;
+                if (Math.Abs(surface.Extent.Width - naturalWidth) > 0.5
+                    || surface.Extent.Width <= surface.Viewport.Width
+                    || body.Extent.Height <= body.Viewport.Height
+                    || view.FindControl<TextBlock>("WarningText")!.Text != message)
+                    throw new InvalidOperationException("Narrow minimal views must keep complete warnings in bounded, scrollable content.");
+                surface.Offset = new Vector(surface.Extent.Width - surface.Viewport.Width, 0);
+                view.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                var button = view.FindControl<Control>(style == PanelStyle.Strip ? "MenuButton" : "HideButton")!;
+                var buttonPosition = button.TranslatePoint(default, view)!.Value;
+                if (surface.Offset.X <= 0 || buttonPosition.X < -0.5
+                    || buttonPosition.X + button.Bounds.Width > width + 0.5
+                    || buttonPosition.Y < -0.5 || buttonPosition.Y + button.Bounds.Height > height + 0.5)
+                    throw new InvalidOperationException("The menu/close control must be reachable by horizontal scrolling.");
+                body.Offset = new Vector(0, body.Extent.Height - body.Viewport.Height);
+                view.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                if (body.Offset.Y <= 0 || Math.Abs(body.Offset.Y - (body.Extent.Height - body.Viewport.Height)) > 0.5)
+                    throw new InvalidOperationException("The end of long warnings must remain reachable by vertical scrolling.");
+                string file = $"panel-linux-{style.ToString().ToLowerInvariant()}-narrow.png";
+                using var bitmap = new RenderTargetBitmap(new PixelSize((int)width, (int)height), new Vector(96, 96));
+                bitmap.Render(view);
+                bitmap.Save(Path.Combine(directory, file));
+                Console.WriteLine($"narrow minimal: {style} content {surface.Extent.Width:0} DIP, horizontal {surface.Offset.X:0}, vertical {body.Offset.Y:0}");
+            }
+            finally { window.Close(); }
+        }
+    }
 
     private static void RenderMinimal(Application app, Snapshot snapshot, PanelStyle style, ThemeVariant theme, string dir, string? error, double? fixedHeight = null)
     {
