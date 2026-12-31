@@ -202,36 +202,50 @@ internal static class Sysfs
 
     public static string? Text(string path, int maxBytes = MaxBytes)
     {
-        try
-        {
-            if (UnixIdentity.IsSymbolicLink(path) || !File.Exists(path))
-                return null;
-
-            using var stream = new FileStream(
-                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
-            var buffer = new byte[Math.Clamp(maxBytes, 16, 4096)];
-            int read = stream.Read(buffer, 0, buffer.Length);
-            if (read <= 0)
-                return null;
-
-            var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read).Trim();
-            return text.Length == 0 ? null : text;
-        }
-        catch
-        {
+        // A sensor poll opens dozens of attributes. Numeric readers below also parse
+        // this bounded stack buffer directly, without a transient array or string.
+        Span<byte> buffer = stackalloc byte[Math.Clamp(maxBytes, 16, 4096)];
+        int read = Read(path, buffer);
+        if (read <= 0)
             return null;
-        }
+
+        var text = System.Text.Encoding.UTF8.GetString(buffer[..read]).Trim();
+        return text.Length == 0 ? null : text;
     }
 
     public static long? Integer(string path)
-        => ParseInteger(Text(path));
+    {
+        Span<byte> buffer = stackalloc byte[MaxBytes];
+        int read = Read(path, buffer);
+        return read > 0 && long.TryParse(buffer[..read], NumberStyles.Integer, CultureInfo.InvariantCulture, out long value)
+            ? value
+            : null;
+    }
 
     public static double? Number(string path)
     {
-        var text = Text(path);
-        return double.TryParse(text, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+        Span<byte> buffer = stackalloc byte[MaxBytes];
+        int read = Read(path, buffer);
+        return read > 0 && double.TryParse(buffer[..read], NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double value)
             ? value
             : null;
+    }
+
+    private static int Read(string path, Span<byte> buffer)
+    {
+        try
+        {
+            if (UnixIdentity.IsSymbolicLink(path) || !File.Exists(path))
+                return 0;
+
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
+            return stream.Read(buffer);
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public static long? ParseInteger(string? text)

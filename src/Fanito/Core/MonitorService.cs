@@ -35,7 +35,11 @@ public sealed class RealSource : IDataSource
     private DateTime _lastFlagCheck = DateTime.MinValue;
     private bool _hubRunning;
     private bool _cpuTempEverSeen;
+    private volatile bool _detailDemand = true;
+    private bool _detailsWereActive = true;
     private int _reads;
+
+    public void SetDetailDemand(bool enabled) => _detailDemand = enabled;
 
     public RealSource(Settings settings)
     {
@@ -156,8 +160,19 @@ public sealed class RealSource : IDataSource
             FanError = null;
         }
 
-        if ((now - _lastProcAt).TotalMilliseconds >= 2000)
+        if (!_detailDemand)
         {
+            if (_detailsWereActive)
+            {
+                _top.Clear();
+                _sys.ResetProcessBaseline();
+                _lastProcAt = DateTime.MinValue;
+            }
+            _detailsWereActive = false;
+        }
+        else if ((now - _lastProcAt).TotalMilliseconds >= 2000)
+        {
+            _detailsWereActive = true;
             _top.Clear();
             _top.AddRange(_sys.TopProcesses(now, 5));
             _lastProcAt = now;
@@ -187,7 +202,16 @@ public sealed class RealSource : IDataSource
     {
         try
         {
-            return OmenHubProcesses.Any(name => Process.GetProcessesByName(name).Length > 0);
+            foreach (string name in OmenHubProcesses)
+            {
+                var processes = Process.GetProcessesByName(name);
+                bool found = processes.Length > 0;
+                foreach (var process in processes)
+                    process.Dispose();
+                if (found)
+                    return true;
+            }
+            return false;
         }
         catch
         {
@@ -266,6 +290,7 @@ public sealed class MonitorService : IDisposable
     private IDataSource? _source;
     private Timer? _timer;
     private volatile bool _disposed;
+    private volatile bool _detailDemand = true;
 
     public HistoryStore History { get; }
     private volatile Snapshot _latest = new() { Initializing = true };
@@ -274,6 +299,9 @@ public sealed class MonitorService : IDisposable
     public IDataSource? Source => _source;
     public bool IsInitialized => _source is not null;
     public event Action<Snapshot>? Updated;
+
+    /// <summary>Only the expanded UI needs per-process enumeration; sensors remain live.</summary>
+    public void SetDetailDemand(bool enabled) => _detailDemand = enabled;
 
     public MonitorService(Settings settings, bool demo)
     {
@@ -376,6 +404,8 @@ public sealed class MonitorService : IDisposable
         var top = new List<ProcInfo>();
         try
         {
+            if (source is RealSource real)
+                real.SetDetailDemand(_detailDemand);
             source.Read(sample, fans, top, now);
         }
         catch (Exception ex)

@@ -360,7 +360,10 @@ public partial class App : Application
         }
 
         Tray.Update(snapshot);
-        Panel.Update(snapshot);
+        // A hidden tray popover has no visual work to do. ShowNearTray refreshes
+        // from Monitor.Latest before it appears; sampling and protection stay live.
+        if (Panel.IsVisible)
+            Panel.Update(snapshot);
         Alerts.Evaluate(snapshot, OnAlert);
     }
 

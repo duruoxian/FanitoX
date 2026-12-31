@@ -27,6 +27,9 @@ public sealed class LinuxSensorSource : ISensorSource
 
     private const double Micro = 1_000_000.0;
     private const double SectorBytes = 512.0;
+    private static readonly string[] CpuFrequencyFiles = { "scaling_cur_freq", "cpuinfo_cur_freq" };
+    private static readonly string[] GpuFrequencyFiles = { "gt_cur_freq_mhz", "gt0/gt_cur_freq_mhz", "gt/gt0/rps/cur_freq_mhz" };
+    private static readonly string[] PowerFiles = { "power1_input", "power1_average" };
 
     // /proc/stat 差分状态。构造时先取一次基线，第一次 ReadAsync 就能给出负载。
     private long _lastIdleTicks;
@@ -109,8 +112,9 @@ public sealed class LinuxSensorSource : ISensorSource
             var gpu = ReadGpu(hwmon);
             snapshot.GpuTemp = gpu.Temp;
             snapshot.GpuPowerW = gpu.Power;
-            snapshot.GpuLoad = ReadGpuLoad();
-            snapshot.GpuClockMhz = ReadGpuClockMhz();
+            var cards = DrmCards();
+            snapshot.GpuLoad = ReadGpuLoad(cards);
+            snapshot.GpuClockMhz = ReadGpuClockMhz(cards);
         }
         catch
         {
@@ -275,23 +279,7 @@ public sealed class LinuxSensorSource : ISensorSource
                 if (!line.StartsWith("cpu ", StringComparison.Ordinal))
                     continue;
 
-                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 5)
-                    return false;
-
-                int count = Math.Min(parts.Length - 1, 8);
-                long sum = 0;
-                long[] values = new long[count];
-                for (int i = 0; i < count; i++)
-                {
-                    if (!long.TryParse(parts[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out values[i]))
-                        return false;
-                    sum += values[i];
-                }
-
-                idle = values[3] + (count > 4 ? values[4] : 0);
-                total = sum;
-                return true;
+                return TryParseCpuTimes(line, out idle, out total);
             }
         }
         catch
@@ -301,11 +289,32 @@ public sealed class LinuxSensorSource : ISensorSource
         return false;
     }
 
+    internal static bool TryParseCpuTimes(ReadOnlySpan<char> line, out long idle, out long total)
+    {
+        idle = total = 0;
+        if (!line.StartsWith("cpu ", StringComparison.Ordinal))
+            return false;
+
+        var fields = new ProcFieldReader(line[4..]);
+        int count = 0;
+        while (count < 8 && fields.TryRead(out var field))
+        {
+            if (!long.TryParse(field, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value))
+                return false;
+            if (count is 3 or 4)
+                idle += value;
+            total += value;
+            count++;
+        }
+        // guest/guest_nice (columns 9+) are already included in user/nice.
+        return count >= 4;
+    }
+
     // ---- CPU 频率 -------------------------------------------------------
 
     private static float? ReadCpuFrequencyMhz()
     {
-        foreach (var file in new[] { "scaling_cur_freq", "cpuinfo_cur_freq" })
+        foreach (var file in CpuFrequencyFiles)
         {
             var khz = Sysfs.Integer(System.IO.Path.Combine(CpufreqRoot, file));
             if (khz is long value && value > 0)
@@ -339,8 +348,7 @@ public sealed class LinuxSensorSource : ISensorSource
     {
         foreach (var (dir, name) in hwmon)
         {
-            var lower = name.ToLowerInvariant();
-            if (!lower.Contains("coretemp") && !lower.Contains("k10temp") && !lower.Contains("zenpower"))
+            if (!Contains(name, "coretemp") && !Contains(name, "k10temp") && !Contains(name, "zenpower"))
                 continue;
 
             var temp = ReadTempFile(System.IO.Path.Combine(dir, "temp1_input"));
@@ -358,10 +366,9 @@ public sealed class LinuxSensorSource : ISensorSource
         float? power = null;
         foreach (var (dir, name) in hwmon)
         {
-            var lower = name.ToLowerInvariant();
             // Intel 核显（i915 / xe）与 Arc 也走 hwmon；只认独显会把它们当成「独显休眠」。
-            if (!lower.Contains("amdgpu") && !lower.Contains("radeon") && !lower.Contains("nouveau")
-                && !lower.Contains("i915") && !lower.Contains("xe") && !lower.Contains("intel"))
+            if (!Contains(name, "amdgpu") && !Contains(name, "radeon") && !Contains(name, "nouveau")
+                && !Contains(name, "i915") && !Contains(name, "xe") && !Contains(name, "intel"))
                 continue;
 
             var temp = ReadTempFile(System.IO.Path.Combine(dir, "temp1_input"));
@@ -379,7 +386,7 @@ public sealed class LinuxSensorSource : ISensorSource
     }
 
     /// <summary>GPU 占用：amdgpu/intel 都可能在 /sys/class/drm/cardN/device/gpu_busy_percent。</summary>
-    private static float? ReadGpuLoad()
+    private static string[] DrmCards()
     {
         string[] cards;
         try
@@ -388,10 +395,15 @@ public sealed class LinuxSensorSource : ISensorSource
         }
         catch
         {
-            return null;
+            return Array.Empty<string>();
         }
 
         Array.Sort(cards, StringComparer.Ordinal);
+        return cards;
+    }
+
+    private static float? ReadGpuLoad(string[] cards)
+    {
         foreach (var card in cards)
         {
             var busy = Sysfs.Number(System.IO.Path.Combine(card, "device", "gpu_busy_percent"));
@@ -403,22 +415,11 @@ public sealed class LinuxSensorSource : ISensorSource
     }
 
     /// <summary>Intel i915/xe 的实际频率（MHz）；AMD 的 pp_dpm_sclk 是文本表格，这里不解析。</summary>
-    private static float? ReadGpuClockMhz()
+    private static float? ReadGpuClockMhz(string[] cards)
     {
-        string[] cards;
-        try
-        {
-            cards = Directory.GetDirectories(DrmRoot, "card*");
-        }
-        catch
-        {
-            return null;
-        }
-
-        Array.Sort(cards, StringComparer.Ordinal);
         foreach (var card in cards)
         {
-            foreach (var file in new[] { "gt_cur_freq_mhz", "gt0/gt_cur_freq_mhz", "gt/gt0/rps/cur_freq_mhz" })
+            foreach (var file in GpuFrequencyFiles)
             {
                 var mhz = Sysfs.Number(System.IO.Path.Combine(card, "device", file));
                 if (mhz is double value && value > 0)
@@ -434,8 +435,7 @@ public sealed class LinuxSensorSource : ISensorSource
         float? peak = null;
         foreach (var (dir, name) in hwmon)
         {
-            var lower = name.ToLowerInvariant();
-            if (!lower.Contains("nvme") && !lower.Contains("drivetemp"))
+            if (!Contains(name, "nvme") && !Contains(name, "drivetemp"))
                 continue;
 
             var temp = ReadTempFile(System.IO.Path.Combine(dir, "temp1_input"));
@@ -503,8 +503,7 @@ public sealed class LinuxSensorSource : ISensorSource
 
         foreach (var (dir, name) in hwmon)
         {
-            var lower = name.ToLowerInvariant();
-            if (lower.Contains("amdgpu") || lower.Contains("radeon") || lower.Contains("nouveau"))
+            if (Contains(name, "amdgpu") || Contains(name, "radeon") || Contains(name, "nouveau"))
                 continue;
             if (IsBatteryHwmon(name))
                 continue;
@@ -519,23 +518,24 @@ public sealed class LinuxSensorSource : ISensorSource
     /// <summary>power_supply 也会挂出 hwmon（BAT1/AC1），它的 power1_input 不是 CPU 功耗，回落时要跳过。</summary>
     private static bool IsBatteryHwmon(string name)
     {
-        var lower = name.ToLowerInvariant();
-        return lower.StartsWith("bat", StringComparison.Ordinal)
-               || (lower.StartsWith("ac", StringComparison.Ordinal)
-                   && (lower.Length == 2 || char.IsAsciiDigit(lower[2])));
+        return name.StartsWith("bat", StringComparison.OrdinalIgnoreCase)
+               || (name.StartsWith("ac", StringComparison.OrdinalIgnoreCase)
+                   && (name.Length == 2 || char.IsAsciiDigit(name[2])));
     }
 
     private static bool IsCpuHwmon(string name)
     {
-        var lower = name.ToLowerInvariant();
-        return lower.Contains("coretemp") || lower.Contains("k10temp") || lower.Contains("zenpower")
-               || lower.Contains("amd_energy") || lower.Contains("cpu");
+        return Contains(name, "coretemp") || Contains(name, "k10temp") || Contains(name, "zenpower")
+               || Contains(name, "amd_energy") || Contains(name, "cpu");
     }
+
+    private static bool Contains(string name, string value)
+        => name.Contains(value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>hwmon 的 power1_input（微瓦）→ W；没有 power1_input 时退回 power1_average。</summary>
     private static float? ReadPowerFile(string dir)
     {
-        foreach (var file in new[] { "power1_input", "power1_average" })
+        foreach (var file in PowerFiles)
         {
             var micro = Sysfs.Number(System.IO.Path.Combine(dir, file));
             if (micro is double value && value >= 0)
@@ -603,8 +603,8 @@ public sealed class LinuxSensorSource : ISensorSource
                 int colon = line.IndexOf(':');
                 if (colon < 0)
                     continue;
-                var key = line[..colon];
-                var valueText = line[(colon + 1)..].Trim();
+                var key = line.AsSpan(0, colon);
+                var valueText = line.AsSpan(colon + 1).Trim();
                 int space = valueText.IndexOf(' ');
                 if (space > 0)
                     valueText = valueText[..space];
@@ -632,6 +632,10 @@ public sealed class LinuxSensorSource : ISensorSource
                         reclaimable = value;
                         break;
                 }
+                // Modern kernels provide both near the top of meminfo. Older kernels still
+                // walk the complete file to collect the fallback accounting fields below.
+                if (total is not null && available is not null)
+                    break;
             }
         }
         catch
@@ -770,20 +774,7 @@ public sealed class LinuxSensorSource : ISensorSource
         {
             foreach (var line in File.ReadLines(ProcNetDev))
             {
-                int colon = line.IndexOf(':');
-                if (colon < 0)
-                    continue;
-
-                var iface = line[..colon].Trim();
-                if (iface.Length == 0 || iface == "lo")
-                    continue;
-
-                var parts = line[(colon + 1)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 9)
-                    continue;
-
-                if (!long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var inBytes)
-                    || !long.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out var outBytes))
+                if (!TryParseNetCounters(line, out long inBytes, out long outBytes))
                     continue;
 
                 rx += inBytes;
@@ -797,6 +788,20 @@ public sealed class LinuxSensorSource : ISensorSource
         }
 
         return any;
+    }
+
+    internal static bool TryParseNetCounters(ReadOnlySpan<char> line, out long rx, out long tx)
+    {
+        rx = tx = 0;
+        int colon = line.IndexOf(':');
+        if (colon < 0)
+            return false;
+        var iface = line[..colon].Trim();
+        if (iface.IsEmpty || iface.SequenceEqual("lo"))
+            return false;
+
+        var fields = new ProcFieldReader(line[(colon + 1)..]);
+        return fields.TryReadInt64(out rx) && fields.Skip(7) && fields.TryReadInt64(out tx);
     }
 
     private void FillDiskIo(SensorSnapshot snapshot)
@@ -835,22 +840,7 @@ public sealed class LinuxSensorSource : ISensorSource
         {
             foreach (var line in File.ReadLines(ProcDiskStats))
             {
-                var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 10)
-                    continue;
-
-                var name = parts[2];
-                if (name.StartsWith("loop", StringComparison.Ordinal)
-                    || name.StartsWith("ram", StringComparison.Ordinal)
-                    || name.StartsWith("zram", StringComparison.Ordinal))
-                    continue;
-
-                // /sys/block 读不到时退回「名字不以数字结尾」的启发式，避免把分区算两遍。
-                if (whole.Count > 0 ? !whole.Contains(name) : char.IsAsciiDigit(name[^1]))
-                    continue;
-
-                if (!long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var read)
-                    || !long.TryParse(parts[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out var written))
+                if (!TryParseDiskSectors(line, whole, out long read, out long written))
                     continue;
 
                 readSectors += read;
@@ -864,6 +854,26 @@ public sealed class LinuxSensorSource : ISensorSource
         }
 
         return any;
+    }
+
+    internal static bool TryParseDiskSectors(ReadOnlySpan<char> line, HashSet<string> whole, out long read, out long written)
+    {
+        read = written = 0;
+        var fields = new ProcFieldReader(line);
+        if (!fields.Skip(2) || !fields.TryRead(out var name))
+            return false;
+        if (name.StartsWith("loop", StringComparison.Ordinal)
+            || name.StartsWith("ram", StringComparison.Ordinal)
+            || name.StartsWith("zram", StringComparison.Ordinal))
+            return false;
+
+        // Avoid allocating a device name just to check set membership. The ordinal
+        // comparer provides the span alternate lookup on .NET 10.
+        if (whole.Count > 0 ? !whole.GetAlternateLookup<ReadOnlySpan<char>>().Contains(name) : char.IsAsciiDigit(name[^1]))
+            return false;
+
+        return fields.Skip(2) && fields.TryReadInt64(out read)
+               && fields.Skip(3) && fields.TryReadInt64(out written);
     }
 
     private static HashSet<string> WholeBlockDevices()

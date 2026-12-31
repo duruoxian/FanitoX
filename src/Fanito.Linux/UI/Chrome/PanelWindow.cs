@@ -192,7 +192,9 @@ public sealed class PanelWindow : Window, IDisposable
 
     private void Render(string? error = null)
     {
-        if (_disposed) return;
+        // CollectAsync still updates history, protection and alerts while hidden.
+        // Rebuild visual series only when there is a visible consumer.
+        if (_disposed || !IsVisible) return;
         var fans = _context.Fans;
         _panel.Fahrenheit = _settings.Fahrenheit;
         _panel.HiddenBlocks = _settings.HiddenBlocks;

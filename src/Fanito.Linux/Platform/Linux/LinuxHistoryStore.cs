@@ -48,6 +48,9 @@ public sealed class LinuxHistoryStore : IHistoryStore
     }
 
     private readonly List<HistoryPoint> _points = new();
+    // Advancing a head is O(1); removing from the front of a full one-hour List every
+    // 300 ms used to shift thousands of references on every sample.
+    private int _head;
     private readonly object _sync = new();
     private readonly int _capacity;
     private DateTime _lastSaveErrorUtc = DateTime.MinValue;
@@ -95,6 +98,7 @@ public sealed class LinuxHistoryStore : IHistoryStore
         lock (_sync)
         {
             _points.Clear();
+            _head = 0;
             foreach (var snapshot in snapshots.Where(x => x is not null).OrderBy(x => x.Time))
                 _points.Add(new HistoryPoint(snapshot));
 
@@ -108,7 +112,11 @@ public sealed class LinuxHistoryStore : IHistoryStore
         lock (_sync)
         {
             var since = now - window;
-            return _points.Where(x => x.Time >= since).ToList();
+            var result = new List<HistoryPoint>();
+            for (int i = _head; i < _points.Count; i++)
+                if (_points[i].Time >= since)
+                    result.Add(_points[i]);
+            return result;
         }
     }
 
@@ -175,6 +183,7 @@ public sealed class LinuxHistoryStore : IHistoryStore
             lock (_sync)
             {
                 _points.Clear();
+                _head = 0;
                 foreach (var sample in fresh)
                     _points.Add(new HistoryPoint(sample));
                 if (_points.Count > 0)
@@ -315,9 +324,9 @@ public sealed class LinuxHistoryStore : IHistoryStore
     private List<SensorSnapshot> Downsample()
     {
         var list = new List<SensorSnapshot>();
-        foreach (var point in _points)
+        for (int i = _head; i < _points.Count; i++)
         {
-            var sample = point.Values;
+            var sample = _points[i].Values;
             if (list.Count == 0 || sample.Time.Ticks / FileStep.Ticks != list[^1].Time.Ticks / FileStep.Ticks)
                 list.Add(sample);
             else if (Peak(sample) >= Peak(list[^1]))
@@ -335,13 +344,18 @@ public sealed class LinuxHistoryStore : IHistoryStore
     private void Trim(DateTime now)
     {
         var cutoff = now - MaxAge;
-        int drop = 0;
-        while (drop < _points.Count && _points[drop].Time < cutoff)
-            drop++;
-        if (drop > 0)
-            _points.RemoveRange(0, drop);
+        int next = _head;
+        while (next < _points.Count && _points[next].Time < cutoff)
+            next++;
+        next = Math.Max(next, _points.Count - _capacity);
+        while (_head < next)
+            _points[_head++] = null!; // Release expired snapshots immediately.
 
-        if (_points.Count > _capacity)
-            _points.RemoveRange(0, _points.Count - _capacity);
+        // Compact in batches, retaining the same time window and capacity bound.
+        if (_head >= 512 || _head == _points.Count)
+        {
+            _points.RemoveRange(0, _head);
+            _head = 0;
+        }
     }
 }

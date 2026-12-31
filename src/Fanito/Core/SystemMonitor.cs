@@ -21,6 +21,8 @@ public sealed class SystemMonitor
     };
 
     private Dictionary<int, (string Name, double Ms)> _lastProc = new();
+    private Dictionary<int, (string Name, double Ms)> _currentProc = new();
+    private readonly Dictionary<string, double> _processTotals = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _lastProcAt = DateTime.Now;
     private bool _cpuInit;
     private bool _netInit;
@@ -86,9 +88,11 @@ public sealed class SystemMonitor
         try
         {
             var drive = new DriveInfo(SystemDrive);
-            DiskTotalGb = drive.TotalSize / BytesPerGb;
-            DiskFreeGb = drive.AvailableFreeSpace / BytesPerGb;
-            s.DiskUsedPercent = (float)(100.0 * (drive.TotalSize - drive.AvailableFreeSpace) / drive.TotalSize);
+            long total = drive.TotalSize;
+            long free = drive.AvailableFreeSpace;
+            DiskTotalGb = total / BytesPerGb;
+            DiskFreeGb = free / BytesPerGb;
+            s.DiskUsedPercent = total > 0 ? (float)(100.0 * (total - free) / total) : null;
         }
         catch
         {
@@ -141,8 +145,10 @@ public sealed class SystemMonitor
     public List<ProcInfo> TopProcesses(DateTime now, int count)
     {
         double elapsedMs = Math.Max(1, (now - _lastProcAt).TotalMilliseconds);
-        var current = new Dictionary<int, (string Name, double Ms)>();
-        var byName = new Dictionary<string, double>();
+        var current = _currentProc;
+        var byName = _processTotals;
+        current.Clear();
+        byName.Clear();
 
         foreach (var process in Process.GetProcesses())
         {
@@ -151,12 +157,13 @@ public sealed class SystemMonitor
                 try
                 {
                     double ms = process.TotalProcessorTime.TotalMilliseconds;
-                    current[process.Id] = (process.ProcessName, ms);
+                    string name = process.ProcessName;
+                    current[process.Id] = (name, ms);
                     if (_lastProc.TryGetValue(process.Id, out var prev) &&
-                        string.Equals(prev.Name, process.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(prev.Name, name, StringComparison.OrdinalIgnoreCase) &&
                         ms >= prev.Ms)
                     {
-                        byName[process.ProcessName] = byName.GetValueOrDefault(process.ProcessName) + (ms - prev.Ms);
+                        byName[name] = byName.GetValueOrDefault(name) + (ms - prev.Ms);
                     }
                 }
                 catch
@@ -166,6 +173,7 @@ public sealed class SystemMonitor
             }
         }
 
+        _currentProc = _lastProc;
         _lastProc = current;
         _lastProcAt = now;
 
@@ -175,5 +183,13 @@ public sealed class SystemMonitor
             .OrderByDescending(p => p.Percent)
             .Take(count)
             .ToList();
+    }
+
+    public void ResetProcessBaseline()
+    {
+        _lastProc.Clear();
+        _currentProc.Clear();
+        _processTotals.Clear();
+        _lastProcAt = DateTime.Now;
     }
 }

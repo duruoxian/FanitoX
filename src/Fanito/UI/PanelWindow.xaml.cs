@@ -75,6 +75,8 @@ public partial class PanelWindow : Window
     {
         InitializeComponent();
         _app = App.Current;
+        IsVisibleChanged += (_, _) => _app.Monitor.SetDetailDemand(IsVisible);
+        _app.Monitor.SetDetailDemand(false);
         HeaderGlyph.Fill = Res<Brush>("TextPrimary");
 
         CardCpu.Title = "CPU";
