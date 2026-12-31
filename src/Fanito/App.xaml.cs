@@ -22,12 +22,14 @@ public partial class App : Application
     public PanelWindow Panel { get; private set; } = null!;
     public bool IsDemo { get; private set; }
     public bool NoElevate { get; private set; }
+    private DemoSessionOptions? _demoSession;
 
     /// <summary>
     /// Settings file of this instance. Demo and render runs get their own file: they share the data
     /// directory with the real app and used to overwrite the user's settings when they exited.
     /// </summary>
-    public string SettingsPath => IsDemo
+    public string SettingsPath => _demoSession is not null
+        ? Path.Combine(_demoSession.DirectoryPath, "settings.json") : IsDemo
         ? Path.Combine(Fanito.Core.Settings.DefaultDir, "settings.demo.json")
         : Fanito.Core.Settings.DefaultPath;
 
@@ -40,7 +42,8 @@ public partial class App : Application
     private bool _sensorErrorNotified;
     private int _settingsTab;
 
-    public static string LogPath => Path.Combine(Settings.DefaultDir, "log.txt");
+    private static string? _sessionLogDirectory;
+    public static string LogPath => Path.Combine(_sessionLogDirectory ?? Settings.DefaultDir, "log.txt");
 
     private const long MaxLogBytes = 512 * 1024;
     private const int MaxQueuedLines = 512;
@@ -95,7 +98,7 @@ public partial class App : Application
     {
         try
         {
-            Directory.CreateDirectory(Settings.DefaultDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
             // Rotate instead of growing forever: log.2.txt is the oldest kept file.
             var file = new FileInfo(LogPath);
             if (file.Exists && file.Length > MaxLogBytes)
@@ -161,9 +164,22 @@ public partial class App : Application
 
         IsDemo = e.Args.Contains("--demo");
         NoElevate = e.Args.Contains("--no-elevate");
+        try
+        {
+            _demoSession = DemoSessionOptions.Parse(e.Args);
+        }
+        catch (ArgumentException ex)
+        {
+            Log(ex.Message);
+            FlushLog(500);
+            Shutdown(2);
+            return;
+        }
+        if (_demoSession is not null)
+            _sessionLogDirectory = _demoSession.DirectoryPath;
         // One instance name per data set, not per privilege: a normal and a --no-elevate copy share the
         // same settings.json and thermal-history.json, so they must not run side by side writing both.
-        string prefix = IsDemo ? "Fanito.Demo." : "Fanito.";
+        string prefix = _demoSession?.EventPrefix ?? (IsDemo ? "Fanito.Demo." : "Fanito.");
         // A render run is a tool, not an app instance: several may run at once and none should summon a running copy.
         if (e.Args.Any(arg => arg.StartsWith("--render-dir=", StringComparison.OrdinalIgnoreCase)))
             prefix += $"Render{Environment.ProcessId}.";
@@ -239,6 +255,12 @@ public partial class App : Application
 
         Directory.CreateDirectory(Settings.DefaultDir);
         Settings = Settings.Load(SettingsPath, out string? settingsWarning);
+        if (_demoSession is { } session)
+        {
+            Settings.PanelStyle = session.Style;
+            Settings.PanelPlacement = session.Placement;
+            Settings.KeepPanelOpen = session.ShowPanel;
+        }
         if (settingsWarning is not null)
             Log("settings: " + settingsWarning);
         ThemeManager.Apply(Settings.Theme);
@@ -360,8 +382,31 @@ public partial class App : Application
 
         if (e.Args.Contains("--settings"))
             Dispatcher.InvokeAsync(ShowSettings, DispatcherPriority.ApplicationIdle);
-        else if (e.Args.Contains("--panel") || Settings.KeepPanelOpen && renderArg is null)
+        else if ((_demoSession is null && e.Args.Contains("--panel")) || Settings.KeepPanelOpen && renderArg is null)
             Dispatcher.InvokeAsync(() => Panel.ShowNearTray(), DispatcherPriority.ApplicationIdle);
+        if (_demoSession is not null)
+            Dispatcher.InvokeAsync(WriteDemoSessionState, DispatcherPriority.ApplicationIdle);
+    }
+
+    private void WriteDemoSessionState()
+    {
+        if (_demoSession is null)
+            return;
+        Directory.CreateDirectory(_demoSession.DirectoryPath);
+        File.WriteAllText(Path.Combine(_demoSession.DirectoryPath, "session.json"),
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                processId = Environment.ProcessId,
+                session = _demoSession.Id,
+                demo = IsDemo,
+                style = Settings.PanelStyle.ToString(),
+                visible = Panel.IsVisible,
+                detailedViewCreated = Panel.IsDetailedViewCreated,
+                placement = Settings.PanelPlacement.ToString(),
+                settingsPath = SettingsPath,
+                logPath = LogPath,
+                startedUtc = DateTime.UtcNow,
+            }));
     }
 
     private void OnUpdated(Snapshot snapshot)

@@ -23,7 +23,8 @@ public sealed class PanelWindow : Window, IDisposable
     private static readonly TimeSpan SettingsFreshness = TimeSpan.FromSeconds(10);
 
     private readonly SettingsContext _context;
-    private readonly PanelView _panel = new();
+    private PanelView? _panel;
+    internal bool DetailedViewCreated => _panel is not null;
     private readonly MinimalPanelView _minimal = new();
     private readonly DispatcherTimer _positionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private bool _dragging;
@@ -64,17 +65,19 @@ public sealed class PanelWindow : Window, IDisposable
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = PanelView.NarrowWidth;
         Height = 560;
-        Content = _settings.PanelStyle == PanelStyle.Detailed ? _panel : _minimal;
+        Content = _settings.PanelStyle == PanelStyle.Detailed ? EnsureDetailedPanel() : _minimal;
 
         _minimal.SettingsRequested += OpenSettings;
         _minimal.HideRequested += HidePanel;
         _minimal.DetailedRequested += () => ChangeDisplay(s => s.PanelStyle = PanelStyle.Detailed);
+        _minimal.StyleRequested += style => ChangeDisplay(s => s.PanelStyle = style);
+        _minimal.MenuClosed += ScheduleDeactivateHide;
         _minimal.PinRequested += () => ChangeDisplay(s => s.KeepPanelOpen = !s.KeepPanelOpen);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { HidePanel(); e.Handled = true; } };
         Deactivated += (_, _) =>
         {
             SavePosition(endDrag: true);
-            if (!_settings.KeepPanelOpen) HidePanel();
+            ScheduleDeactivateHide();
         };
         AddHandler(PointerPressedEvent, OnDragHeader, RoutingStrategies.Bubble);
         AddHandler(PointerReleasedEvent, (_, _) => SavePosition(endDrag: true), RoutingStrategies.Bubble, handledEventsToo: true);
@@ -86,15 +89,6 @@ public sealed class PanelWindow : Window, IDisposable
         };
         _positionSaveTimer.Tick += (_, _) => SavePosition();
 
-        _panel.IsDemo = context.IsDemo;
-        _panel.SettingsRequested += (_, _) => OpenSettings();
-        _panel.QuitRequested += (_, _) => RequestExit();
-        _panel.ModeRequested += OnModeRequested;
-        _panel.ManualSpeedRequested += OnManualSpeedRequested;
-        _panel.RangeChanged += OnRangeChanged;
-        _panel.ContentHeightChanged += (_, _) => FitToContent();
-
-        _panel.Mode = context.Fans.Mode;
         _watchdog = new Timer(_ =>
         {
             try { context.Fans.CheckFreshness(); }
@@ -111,6 +105,32 @@ public sealed class PanelWindow : Window, IDisposable
         _timer = new DispatcherTimer { Interval = RefreshInterval() };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
+    }
+
+    // Most launches stay in a lightweight style. Build charts, fan cards and detailed
+    // controls only when they are first requested, then keep that view for style switches.
+    private PanelView EnsureDetailedPanel()
+    {
+        if (_panel is not null) return _panel;
+        var panel = new PanelView { IsDemo = _context.IsDemo, Mode = _context.Fans.Mode };
+        panel.SettingsRequested += (_, _) => OpenSettings();
+        panel.QuitRequested += (_, _) => RequestExit();
+        panel.ModeRequested += OnModeRequested;
+        panel.ManualSpeedRequested += OnManualSpeedRequested;
+        panel.RangeChanged += OnRangeChanged;
+        panel.ContentHeightChanged += (_, _) => FitToContent();
+        return _panel = panel;
+    }
+
+    private void ScheduleDeactivateHide()
+    {
+        // Native popup menus may deactivate their owner before Opened is raised.
+        // Check after the popup has settled and check again when the menu closes.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed && !IsActive && !_settings.KeepPanelOpen && !_minimal.IsMenuOpen)
+                HidePanel();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>托盘左键 / 单实例 show：显示并摆到光标附近。</summary>
@@ -273,7 +293,7 @@ public sealed class PanelWindow : Window, IDisposable
         if (_disposed || !IsVisible) return;
         var fans = _context.Fans;
         bool detailed = _settings.PanelStyle == PanelStyle.Detailed;
-        var target = detailed ? (Control)_panel : _minimal;
+        var target = detailed ? (Control)EnsureDetailedPanel() : _minimal;
         if (!ReferenceEquals(Content, target)) Content = target;
         string? status = string.Join(" · ", new[] { error, _controlError,
             fans.IsProtected ? "温度过高或采样异常，已进入保护模式。" : null }
@@ -285,12 +305,13 @@ public sealed class PanelWindow : Window, IDisposable
             FitToContent();
             return;
         }
-        _panel.Fahrenheit = _settings.Fahrenheit;
-        _panel.HiddenBlocks = _settings.HiddenBlocks;
-        _panel.ManualSpeeds = _snapshot.Fans.ToDictionary(f => f.Id, f => (float?)fans.Percent ?? f.Percent ?? 50f);
-        _panel.Mode = fans.Mode;
-        _panel.SensorError = status;
-        _panel.Update(_snapshot, _context.History.GetWindow(TimeSpan.FromMinutes(_rangeMinutes), _snapshot.Sample.Time));
+        var panel = EnsureDetailedPanel();
+        panel.Fahrenheit = _settings.Fahrenheit;
+        panel.HiddenBlocks = _settings.HiddenBlocks;
+        panel.ManualSpeeds = _snapshot.Fans.ToDictionary(f => f.Id, f => (float?)fans.Percent ?? f.Percent ?? 50f);
+        panel.Mode = fans.Mode;
+        panel.SensorError = status;
+        panel.Update(_snapshot, _context.History.GetWindow(TimeSpan.FromMinutes(_rangeMinutes), _snapshot.Sample.Time));
         FitToContent();
     }
 
@@ -348,12 +369,13 @@ public sealed class PanelWindow : Window, IDisposable
             return;
         }
 
-        int chosen = _panel.ChooseLayout(maxHeight);
-        _panel.ApplyLayout(chosen);
+        var panel = EnsureDetailedPanel();
+        int chosen = panel.ChooseLayout(maxHeight);
+        panel.ApplyLayout(chosen);
 
-        var layout = _panel.CurrentLayout;
+        var layout = panel.CurrentLayout;
         Width = layout.Width;
-        Height = Math.Min(Math.Max(1, maxHeight), Math.Max(200, _panel.NaturalHeight(layout.Width)));
+        Height = Math.Min(Math.Max(1, maxHeight), Math.Max(200, panel.NaturalHeight(layout.Width)));
         PositionAfterFit(current);
     }
 

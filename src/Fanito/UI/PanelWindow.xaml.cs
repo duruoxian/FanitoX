@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -70,6 +71,54 @@ public partial class PanelWindow : Window
     private bool _syncing;
     private bool _initialized;
     private bool _topExpanded;
+    private bool _detailedCreated;
+
+    // Names inside a deferred dictionary entry are not generated as window fields by WPF.
+    private Grid LayoutRoot = null!;
+    private ScrollViewer Scroll = null!;
+    private Grid ContentRoot = null!;
+    private FanGlyph HeaderGlyph = null!;
+    private StackPanel ModeBar = null!;
+    private RadioButton ModeAuto = null!;
+    private RadioButton ModeQuiet = null!;
+    private RadioButton ModeBalanced = null!;
+    private RadioButton ModeStrong = null!;
+    private RadioButton ModeManual = null!;
+    private TextBlock HeaderNote = null!;
+    private Border ErrorNote = null!;
+    private TextBlock ErrorNoteText = null!;
+    private TextBlock ChipTitle = null!;
+    private TextBlock TempValue = null!;
+    private TextBlock TempMax = null!;
+    private RadioButton Range10 = null!;
+    private RadioButton Range30 = null!;
+    private RadioButton Range60 = null!;
+    private ColumnDefinition ColumnGap = null!;
+    private ColumnDefinition SideColumn = null!;
+    private StackPanel MainColumn = null!;
+    private Border TempChartCard = null!;
+    private HistoryChart Chart = null!;
+    private StackPanel Legend = null!;
+    private Border FanChartSection = null!;
+    private HistoryChart FanChart = null!;
+    private StackPanel FansSection = null!;
+    private UniformGrid FansHost = null!;
+    private Grid Cards = null!;
+    private StatCard CardCpu = null!;
+    private StatCard CardMem = null!;
+    private StatCard CardGpu = null!;
+    private StatCard CardNet = null!;
+    private StatCard CardDisk = null!;
+    private StatCard CardPower = null!;
+    private StackPanel TopAppsSection = null!;
+    private Button TopAppsToggle = null!;
+    private StackPanel TopAppsHost = null!;
+    private StackPanel SideStack = null!;
+    private Grid Footer = null!;
+    private TextBlock HoverInfo = null!;
+
+
+    internal bool IsDetailedViewCreated => _detailedCreated;
 
     public PanelWindow()
     {
@@ -77,25 +126,6 @@ public partial class PanelWindow : Window
         _app = App.Current;
         IsVisibleChanged += (_, _) => UpdateDetailDemand();
         _app.Monitor.SetDetailDemand(false);
-        HeaderGlyph.Fill = Res<Brush>("TextPrimary");
-
-        CardCpu.Title = "CPU";
-        CardCpu.SeriesKey = "SeriesCpu";
-        CardMem.Title = "内存";
-        CardMem.SeriesKey = "SeriesBattery";
-        CardGpu.Title = "GPU";
-        CardGpu.SeriesKey = "SeriesGpu";
-        CardNet.Title = "网络";
-        CardNet.SeriesKey = "SeriesFan";
-        CardDisk.Title = "存储";
-        CardDisk.SeriesKey = "SeriesSsd";
-        CardPower.Title = "电源";
-        CardPower.SeriesKey = "SeriesGpu";
-        _cards = new[] { CardCpu, CardMem, CardGpu, CardNet, CardDisk, CardPower };
-
-        BuildLegend();
-        HoverInfo.Text = "悬停曲线查看当时的读数";
-        ApplyLayout(Layouts[0]);
         ApplyDisplayStyle();
         PreviewKeyDown += (_, e) =>
         {
@@ -107,12 +137,96 @@ public partial class PanelWindow : Window
         ThemeManager.ThemeChanged += OnThemeChanged;
     }
 
+    private void EnsureDetailedView()
+    {
+        if (_detailedCreated)
+            return;
+        // Initial IsChecked values in the deferred XAML must not change the active fan mode or range.
+        bool initialized = _initialized;
+        _initialized = false;
+        try
+        {
+            var detailed = (Grid)Resources["DetailedPanel"];
+            LayoutRoot = detailed;
+            Scroll = (ScrollViewer)LogicalTreeHelper.FindLogicalNode(detailed, "Scroll")!;
+            ContentRoot = (Grid)LogicalTreeHelper.FindLogicalNode(detailed, "ContentRoot")!;
+            HeaderGlyph = (FanGlyph)LogicalTreeHelper.FindLogicalNode(detailed, "HeaderGlyph")!;
+            ModeBar = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "ModeBar")!;
+            ModeAuto = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "ModeAuto")!;
+            ModeQuiet = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "ModeQuiet")!;
+            ModeBalanced = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "ModeBalanced")!;
+            ModeStrong = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "ModeStrong")!;
+            ModeManual = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "ModeManual")!;
+            HeaderNote = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "HeaderNote")!;
+            ErrorNote = (Border)LogicalTreeHelper.FindLogicalNode(detailed, "ErrorNote")!;
+            ErrorNoteText = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "ErrorNoteText")!;
+            ChipTitle = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "ChipTitle")!;
+            TempValue = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "TempValue")!;
+            TempMax = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "TempMax")!;
+            Range10 = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "Range10")!;
+            Range30 = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "Range30")!;
+            Range60 = (RadioButton)LogicalTreeHelper.FindLogicalNode(detailed, "Range60")!;
+            MainColumn = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "MainColumn")!;
+            TempChartCard = (Border)LogicalTreeHelper.FindLogicalNode(detailed, "TempChartCard")!;
+            Chart = (HistoryChart)LogicalTreeHelper.FindLogicalNode(detailed, "Chart")!;
+            Legend = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "Legend")!;
+            FanChartSection = (Border)LogicalTreeHelper.FindLogicalNode(detailed, "FanChartSection")!;
+            FanChart = (HistoryChart)LogicalTreeHelper.FindLogicalNode(detailed, "FanChart")!;
+            FansSection = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "FansSection")!;
+            FansHost = (UniformGrid)LogicalTreeHelper.FindLogicalNode(detailed, "FansHost")!;
+            Cards = (Grid)LogicalTreeHelper.FindLogicalNode(detailed, "Cards")!;
+            CardCpu = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardCpu")!;
+            CardMem = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardMem")!;
+            CardGpu = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardGpu")!;
+            CardNet = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardNet")!;
+            CardDisk = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardDisk")!;
+            CardPower = (StatCard)LogicalTreeHelper.FindLogicalNode(detailed, "CardPower")!;
+            TopAppsSection = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "TopAppsSection")!;
+            TopAppsToggle = (Button)LogicalTreeHelper.FindLogicalNode(detailed, "TopAppsToggle")!;
+            TopAppsHost = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "TopAppsHost")!;
+            SideStack = (StackPanel)LogicalTreeHelper.FindLogicalNode(detailed, "SideStack")!;
+            Footer = (Grid)LogicalTreeHelper.FindLogicalNode(detailed, "Footer")!;
+            HoverInfo = (TextBlock)LogicalTreeHelper.FindLogicalNode(detailed, "HoverInfo")!;
+            ColumnGap = ((Grid)MainColumn.Parent).ColumnDefinitions[1];
+            SideColumn = ((Grid)MainColumn.Parent).ColumnDefinitions[2];
+            SurfaceRoot.Children.Insert(0, detailed);
+            _detailedCreated = true;
+            HeaderGlyph.Fill = Res<Brush>("TextPrimary");
+
+            CardCpu.Title = "CPU";
+            CardCpu.SeriesKey = "SeriesCpu";
+            CardMem.Title = "内存";
+            CardMem.SeriesKey = "SeriesBattery";
+            CardGpu.Title = "GPU";
+            CardGpu.SeriesKey = "SeriesGpu";
+            CardNet.Title = "网络";
+            CardNet.SeriesKey = "SeriesFan";
+            CardDisk.Title = "存储";
+            CardDisk.SeriesKey = "SeriesSsd";
+            CardPower.Title = "电源";
+            CardPower.SeriesKey = "SeriesGpu";
+            _cards = new[] { CardCpu, CardMem, CardGpu, CardNet, CardDisk, CardPower };
+
+            BuildLegend();
+            HoverInfo.Text = "悬停曲线查看当时的读数";
+            ApplyLayout(Layouts[0]);
+        }
+        finally
+        {
+            _initialized = initialized;
+        }
+        SyncMode(_app.Fans.Mode);
+    }
+
     private static T Res<T>(string key) => ThemeManager.Get<T>(key);
 
     private void OnThemeChanged()
     {
-        HeaderGlyph.Fill = Res<Brush>("TextPrimary");
-        BuildLegend();
+        if (_detailedCreated)
+        {
+            HeaderGlyph.Fill = Res<Brush>("TextPrimary");
+            BuildLegend();
+        }
         if (IsVisible)
             Update(_app.Monitor.Latest);
     }
@@ -254,6 +368,7 @@ public partial class PanelWindow : Window
     /// <summary>Test hook: logs each section's y/height so the Linux panel can be compared section by section.</summary>
     public void ProbeMetrics()
     {
+        EnsureDetailedView();
         foreach (var (name, element) in new (string, FrameworkElement)[]
                  {
                      ("temp", TempChartCard),
@@ -278,6 +393,7 @@ public partial class PanelWindow : Window
     /// <summary>Test hook: logs which layout a few typical screen heights get, with the demo note showing.</summary>
     public void ProbeLayouts()
     {
+        EnsureDetailedView();
         HeaderNote.Visibility = Visibility.Visible;
         foreach (double height in new[] { 1000.0, 896.0, 880.0, 860.0, 820.0, 700.0, 656.0, 600.0, 540.0 })
             App.Log($"layout for {height:0} DIP of screen: {Describe(ChooseLayout(height))}, content {NaturalHeight(_layout.TwoColumns ? WideWidth : NarrowWidth):0} DIP");
@@ -418,6 +534,8 @@ public partial class PanelWindow : Window
 
     private void SyncMode(FanMode mode)
     {
+        if (!_detailedCreated)
+            return;
         _syncing = true;
         ModeAuto.IsChecked = mode == FanMode.Auto;
         ModeQuiet.IsChecked = mode == FanMode.Quiet;

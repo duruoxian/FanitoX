@@ -48,6 +48,7 @@ public partial class PanelView : UserControl
     };
 
     private int _cardColumns = 3;
+    private bool? _arrangedTwoColumns;
     private readonly List<FanCardView> _rows = new();
     private readonly List<StatCard> _cards = new();
     private readonly List<(Control Section, double Gap)> _mainOrder = new();
@@ -202,19 +203,25 @@ public partial class PanelView : UserControl
 
     private void ArrangeColumns(bool twoColumns)
     {
-        // 两栏都先清空：卡片只有先脱离原来的父级，才能挪到另一栏。
-        MainColumn.Children.Clear();
-        SideStack.Children.Clear();
+        // Stable layouts need fresh sizing, but their controls can keep their parents.
+        // Reparenting every sample invalidates whole subtrees and generates detach events.
+        if (_arrangedTwoColumns != twoColumns)
+        {
+            // 两栏都先清空：卡片只有先脱离原来的父级，才能挪到另一栏。
+            MainColumn.Children.Clear();
+            SideStack.Children.Clear();
 
-        if (twoColumns)
-        {
-            Stack(SideStack, _sideOrder, (FansSection, 0), (Cards, 10));
-            Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (TopAppsSection, 8));
-        }
-        else
-        {
-            Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (FansSection, 10), (Cards, 4), (TopAppsSection, 8));
-            Stack(SideStack, _sideOrder);
+            if (twoColumns)
+            {
+                Stack(SideStack, _sideOrder, (FansSection, 0), (Cards, 10));
+                Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (TopAppsSection, 8));
+            }
+            else
+            {
+                Stack(MainColumn, _mainOrder, (TempChartCard, 0), (FanChartSection, 8), (FansSection, 10), (Cards, 4), (TopAppsSection, 8));
+                Stack(SideStack, _sideOrder);
+            }
+            _arrangedTwoColumns = twoColumns;
         }
 
         // 侧栏要先可见再测量：隐藏的元素量出来是 0。

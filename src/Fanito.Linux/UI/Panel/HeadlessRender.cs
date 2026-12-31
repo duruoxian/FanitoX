@@ -9,6 +9,7 @@ using Fanito.Core;
 using Fanito.Platform;
 using Fanito.Platform.Demo;
 using Fanito.UI.Charts;
+using Fanito.UI.Chrome;
 using Fanito.UI.Settings;
 
 namespace Fanito.UI.Panel;
@@ -67,6 +68,7 @@ internal static class HeadlessRender
             return 1;
         }
 
+        VerifyLazyDetailedView();
         var snapshot = DemoSnapshotFactory.Create(DemoTick, FanMode.Auto);
         var history = DemoSnapshotFactory.CreateHistory(DemoWindow, snapshot.Sample.Time);
 
@@ -74,6 +76,9 @@ internal static class HeadlessRender
         foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
             RenderMinimal(application, snapshot, style, theme, dir, error: null);
         RenderMinimal(application, new Snapshot(), PanelStyle.Compact, ThemeVariant.Light, dir, "传感器不可用，已交回固件保护。");
+        foreach (var style in new[] { PanelStyle.Compact, PanelStyle.Strip })
+            RenderMinimal(application, new Snapshot(), style, ThemeVariant.Light, dir,
+                string.Concat(Enumerable.Repeat("传感器不可用，已交回固件保护。请检查设备连接与读取权限。", 24)), fixedHeight: 170);
 
         var shots = new (string File, ThemeVariant Theme, int Layout)[]
         {
@@ -156,6 +161,12 @@ internal static class HeadlessRender
         Console.WriteLine($"temp ticks: {string.Join("/", labels)} (step {ticks.Step:0}, {ticks.Min:0}–{ticks.Max:0})");
         probe.ApplyLayout(0);
         Dispatcher.UIThread.RunJobs();
+        int detachCount = 0;
+        probe.FindControl<Control>("TempChartCard")!.DetachedFromVisualTree += (_, _) => detachCount++;
+        probe.ApplyLayout(0);
+        Dispatcher.UIThread.RunJobs();
+        if (detachCount != 0) throw new InvalidOperationException("Stable layout should not detach detailed controls.");
+        Console.WriteLine("stable layout: no detailed control detachments");
         probe.ProbeMetrics();
 
         // 回归核对：整机只有 pwmN、没有 fanN_input 时，风扇历史仍按 0–100 画，而不是整块消失。
@@ -207,10 +218,44 @@ internal static class HeadlessRender
         return 0;
     }
 
+    private static void VerifyLazyDetailedView()
+    {
+        var context = CreateSettingsContext();
+        var settings = context.Settings.Load();
+        settings.PanelStyle = PanelStyle.Compact;
+        settings.KeepPanelOpen = true;
+        context.Settings.Save(settings);
+        using var panel = new PanelWindow(context);
+        if (panel.DetailedViewCreated)
+            throw new InvalidOperationException("Compact startup should not construct the detailed view.");
+        panel.ShowPanel();
+        Dispatcher.UIThread.RunJobs();
+        if (panel.DetailedViewCreated)
+            throw new InvalidOperationException("Showing compact must leave the detailed view unconstructed.");
+        settings.PanelStyle = PanelStyle.Detailed;
+        context.Settings.Save(settings);
+        panel.ShowPanel();
+        Dispatcher.UIThread.RunJobs();
+        if (!panel.DetailedViewCreated || panel.Content is not PanelView)
+            throw new InvalidOperationException("Switching to detailed should create its view.");
+        var detailed = panel.Content;
+        settings.PanelStyle = PanelStyle.Strip;
+        context.Settings.Save(settings);
+        panel.ShowPanel();
+        settings.PanelStyle = PanelStyle.Detailed;
+        context.Settings.Save(settings);
+        panel.ShowPanel();
+        if (!ReferenceEquals(detailed, panel.Content))
+            throw new InvalidOperationException("Style switches should reuse the existing detailed view.");
+        panel.AllowClose();
+        panel.Close();
+        Console.WriteLine("lazy detailed view: compact startup and style roundtrip passed");
+    }
+
     private static void Report(string file, double width, double height, string path)
         => Console.WriteLine($"render: {file}  {width:0}×{height:0} px  {new FileInfo(path).Length} bytes");
 
-    private static void RenderMinimal(Application app, Snapshot snapshot, PanelStyle style, ThemeVariant theme, string dir, string? error)
+    private static void RenderMinimal(Application app, Snapshot snapshot, PanelStyle style, ThemeVariant theme, string dir, string? error, double? fixedHeight = null)
     {
         app.RequestedThemeVariant = theme;
         double width = style == PanelStyle.Strip ? 420 : 320;
@@ -220,19 +265,38 @@ internal static class HeadlessRender
         view.Update(snapshot, new AppSettings { PanelStyle = style }, FanMode.Auto, error is null, error);
         Dispatcher.UIThread.RunJobs();
         view.Measure(new Size(width, double.PositiveInfinity));
-        double height = Math.Ceiling(view.DesiredSize.Height);
+        double height = fixedHeight ?? Math.Ceiling(view.DesiredSize.Height);
         view.Height = height;
         window.Height = height;
         view.Measure(new Size(width, height));
         view.Arrange(new Rect(0, 0, width, height));
         view.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
-        string file = $"panel-linux-{style.ToString().ToLowerInvariant()}{(theme == ThemeVariant.Dark ? "-dark" : "")}{(error is null ? "" : "-unavailable")}.png";
+        string file = $"panel-linux-{style.ToString().ToLowerInvariant()}{(theme == ThemeVariant.Dark ? "-dark" : "")}{(fixedHeight is not null ? "-scroll" : error is null ? "" : "-unavailable")}.png";
         string path = Path.Combine(dir, file);
         using var bitmap = new RenderTargetBitmap(new PixelSize((int)width, (int)height), new Vector(96, 96));
         bitmap.Render(view);
         bitmap.Save(path);
-        if (height > (style == PanelStyle.Strip ? 150 : 380))
+        if (fixedHeight is not null)
+        {
+            var scroll = view.FindControl<ScrollViewer>("BodyScroll")!;
+            if (scroll.Extent.Height <= scroll.Viewport.Height)
+                throw new InvalidOperationException("Long safety messages must remain scrollable on short screens.");
+            if (style == PanelStyle.Compact)
+            {
+                if (!view.FindControl<Control>("HeaderAlert")!.IsVisible)
+                    throw new InvalidOperationException("A clipped warning needs an always-visible attention indicator.");
+                foreach (string name in new[] { "Header", "Footer" })
+                {
+                    var control = view.FindControl<Control>(name)!;
+                    var top = control.TranslatePoint(default, view)!.Value.Y;
+                    if (top < 0 || top + control.Bounds.Height > height + 0.5)
+                        throw new InvalidOperationException("Compact exit/settings controls must stay in the short viewport.");
+                }
+            }
+            Console.WriteLine($"minimal scroll: {style} extent {scroll.Extent.Height:0} / viewport {scroll.Viewport.Height:0}");
+        }
+        if (fixedHeight is null && height > (style == PanelStyle.Strip ? 150 : 380))
             throw new InvalidOperationException("Minimal panel exceeded its expected height.");
         if (style == PanelStyle.Strip && view.FindControl<Control>("CompactReadings")!.IsVisible)
             throw new InvalidOperationException("Strip should hide compact readings.");

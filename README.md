@@ -210,3 +210,14 @@ dotnet run --project tests/Fanito.Windows.Tests -c Release
 dotnet run --project tests/Fanito.Linux.Tests -c Release
 dotnet run --project src/Fanito.Linux -c Release -- --demo --render-dir artifacts/render
 ```
+
+Windows 资源采样使用独立的演示实例、设置和日志，不访问硬件；普通演示和真实实例可继续运行。先构建当前 Windows 项目，再从 PowerShell 执行：
+
+```powershell
+./scripts/measure-resources.ps1 -Executable ./src/Fanito/bin/Release/net10.0-windows/Fanito.exe -View Hidden -DurationSeconds 300 -Output artifacts/hidden.json
+./scripts/measure-resources.ps1 -Executable ./src/Fanito/bin/Release/net10.0-windows/Fanito.exe -View Compact -DurationSeconds 300 -Output artifacts/compact.json
+```
+
+`-View` 支持 `Hidden`、`Compact`、`Strip`、`Detailed`，默认预热 15 秒、每 5 秒记录 CPU、私有内存、工作集、句柄和线程。CPU 百分比按全部逻辑处理器归一化。JSON 报告会记录真实窗口可见性与详细视图是否已创建；隐藏、精简与横条启动不应创建详细图表。逐条样本同时写入 `.samples.jsonl`，长时间观察中途也能核查进度；只有采样结束且独立实例正常退出、日志没有应用错误时才标记为 `completed`。报告给出私有内存首尾差与句柄变化，不能只用启动后的短时增长判断泄漏。
+
+每次使用随机 `--demo-session=<32位GUID>`，数据保留在 `%LOCALAPPDATA%/Fanito/demo-sessions/<GUID>` 供复查；可手动配合 `--demo-view=Compact`、`--demo-placement=TopRight` 做隔离交互检查。脚本仅停止自己启动的进程，不使用全局 `--exit`，也拒绝启动尚不支持隔离参数的旧构建。演示采样不包含真实传感器与驱动开销，结果只适用于所测机器、显示缩放、样式与测试时长。

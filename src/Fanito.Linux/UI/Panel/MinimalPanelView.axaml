@@ -18,15 +18,20 @@
   </UserControl.Styles>
   <Border x:Name="Surface" Background="{DynamicResource Background}" BorderBrush="{DynamicResource PanelBorder}"
           BorderThickness="1" CornerRadius="12" Padding="16,12">
-    <StackPanel Spacing="9">
-      <Grid x:Name="Header" ColumnDefinitions="*,Auto">
-        <TextBlock Text="Fanito" FontWeight="SemiBold" VerticalAlignment="Center" />
+    <Grid RowDefinitions="Auto,*,Auto">
+      <Grid x:Name="Header" ColumnDefinitions="*,Auto" Margin="0,0,0,9">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="Fanito" FontWeight="SemiBold" />
+          <TextBlock x:Name="HeaderAlert" Text="需关注" IsVisible="False" FontSize="11" Foreground="{DynamicResource Danger}" VerticalAlignment="Center" />
+        </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
           <Button x:Name="PinButton" Content="固定" ToolTip.Tip="固定面板，失去焦点仍显示" />
           <Button x:Name="ExpandButton" Content="详细" />
           <Button x:Name="HideButton" Content="×" ToolTip.Tip="隐藏 (Esc)" />
         </StackPanel>
       </Grid>
+      <ScrollViewer x:Name="BodyScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="9">
       <Grid x:Name="CompactReadings" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
         <StackPanel Spacing="1">
           <TextBlock Classes="label" Text="CPU 温度" />
@@ -52,13 +57,15 @@
       <Border x:Name="Warning" IsVisible="False" BorderBrush="{DynamicResource Danger}" BorderThickness="1" CornerRadius="6" Padding="8,6">
         <TextBlock x:Name="WarningText" FontSize="11" TextWrapping="Wrap" />
       </Border>
-      <Grid x:Name="Footer" ColumnDefinitions="*,Auto">
+      </StackPanel>
+      </ScrollViewer>
+      <Grid x:Name="Footer" Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,9,0,0">
         <TextBlock x:Name="ModeText" Classes="label" VerticalAlignment="Center" />
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="CopyButton" Content="复制读数" />
           <Button x:Name="SettingsButton" Content="设置" />
         </StackPanel>
       </Grid>
-    </StackPanel>
+    </Grid>
   </Border>
 </UserControl>

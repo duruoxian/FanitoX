@@ -31,7 +31,10 @@ public partial class PanelWindow
             return;
         _displayStyle = style;
         bool detailed = style == PanelStyle.Detailed, strip = style == PanelStyle.Strip;
-        LayoutRoot.Visibility = detailed ? Visibility.Visible : Visibility.Collapsed;
+        if (detailed)
+            EnsureDetailedView();
+        if (_detailedCreated)
+            LayoutRoot.Visibility = detailed ? Visibility.Visible : Visibility.Collapsed;
         MinimalScroll.Visibility = detailed ? Visibility.Collapsed : Visibility.Visible;
         foreach (var control in new FrameworkElement[] { MinimalHeader, MinimalTemperatures, MinimalSystem, MinimalFans, MinimalFooter })
             control.Visibility = strip ? Visibility.Collapsed : Visibility.Visible;
@@ -258,7 +261,7 @@ public partial class PanelWindow
         double height = Math.Ceiling(SurfaceRoot.DesiredSize.Height);
         SurfaceRoot.Arrange(new Rect(0, 0, Width, height));
         UiCapture.Save(SurfaceRoot, path, cornerRadius: 12);
-        if (style != PanelStyle.Detailed && (Chart.IsVisible || TopAppsSection.IsVisible))
+        if (style != PanelStyle.Detailed && _detailedCreated && (Chart.IsVisible || TopAppsSection.IsVisible))
             throw new InvalidOperationException("A minimal view exposed the detailed visual tree.");
         App.Log($"render {System.IO.Path.GetFileName(path)}: {Width:0}×{height:0} DIP ({style})");
     }

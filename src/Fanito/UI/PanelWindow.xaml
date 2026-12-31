@@ -95,10 +95,8 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    </Window.Resources>
-
-    <Grid x:Name="SurfaceRoot">
-    <Grid x:Name="LayoutRoot">
+    <!-- The resource dictionary defers this BAML tree until the detailed view is requested. -->
+    <Grid x:Key="DetailedPanel" x:Name="LayoutRoot">
         <Grid.RowDefinitions>
             <!-- The footer keeps its own row: inside the ScrollViewer it scrolled out of sight on a 420 DIP
                  high window, which hid the only 设置/退出 entry points. -->
@@ -232,6 +230,9 @@
         </StackPanel>
     </Grid>
 </Grid>
+    </Window.Resources>
+
+    <Grid x:Name="SurfaceRoot">
     <ScrollViewer x:Name="MinimalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
     <Border x:Name="MinimalRoot" Padding="18,14">
         <StackPanel>

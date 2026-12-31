@@ -11,7 +11,11 @@ public partial class MinimalPanelView : UserControl
     public event Action? DetailedRequested;
     public event Action? HideRequested;
     public event Action? PinRequested;
+    public event Action<PanelStyle>? StyleRequested;
+    public event Action? MenuClosed;
+    public bool IsMenuOpen => ContextMenu?.IsOpen == true;
     private string _readings = "";
+    private readonly MenuItem _pinMenuItem;
 
     public MinimalPanelView()
     {
@@ -21,17 +25,21 @@ public partial class MinimalPanelView : UserControl
         HideButton.Click += (_, _) => HideRequested?.Invoke();
         PinButton.Click += (_, _) => PinRequested?.Invoke();
         var menu = new ContextMenu();
-        void Add(string header, Action action)
+        MenuItem Add(string header, Action action)
         {
             var item = new MenuItem { Header = header };
             item.Click += (_, _) => action();
             menu.Items.Add(item);
+            return item;
         }
-        Add("固定 / 取消固定", () => PinRequested?.Invoke());
+        _pinMenuItem = Add("固定面板", () => PinRequested?.Invoke());
+        Add("精简面板", () => StyleRequested?.Invoke(PanelStyle.Compact));
+        Add("横条面板", () => StyleRequested?.Invoke(PanelStyle.Strip));
         Add("详细面板", () => DetailedRequested?.Invoke());
         Add("复制当前读数", () => _ = CopyReadings());
         Add("设置", () => SettingsRequested?.Invoke());
         Add("隐藏 (Esc)", () => HideRequested?.Invoke());
+        menu.Closed += (_, _) => MenuClosed?.Invoke();
         ContextMenu = menu;
         MenuButton.Click += (_, _) => menu.Open(MenuButton);
         CopyButton.Click += async (_, _) =>
@@ -67,7 +75,11 @@ public partial class MinimalPanelView : UserControl
         WarningText.Text = string.Join(" · ", new[] { error, snapshot.SensorError }
             .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct());
         Warning.IsVisible = !string.IsNullOrEmpty(WarningText.Text);
+        HeaderAlert.IsVisible = Warning.IsVisible;
+        ToolTip.SetTip(HeaderAlert, WarningText.Text);
         PinButton.Content = settings.KeepPanelOpen ? "已固定" : "固定";
+        _pinMenuItem.Header = settings.KeepPanelOpen ? "取消固定" : "固定面板";
+        ToolTip.SetTip(MenuButton, settings.KeepPanelOpen ? "面板已固定 · 菜单" : "面板菜单");
         ModeText.Text = mode switch { FanMode.Quiet => "安静", FanMode.Balanced => "均衡", FanMode.Strong => "强冷", FanMode.Manual => "手动", _ => "自动" };
         _readings = $"{sample.Time:yyyy-MM-dd HH:mm:ss}  CPU {CpuTemperature.Text} / {PanelFormat.Pct(sample.CpuLoad)}  GPU {GpuTemperature.Text}  内存 {PanelFormat.Pct(sample.MemLoad)}  {FanReadings.Text}";
         if (demo) _readings = "[演示数据] " + _readings;
@@ -86,7 +98,8 @@ public partial class MinimalPanelView : UserControl
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException or IOException)
         {
             WarningText.Text = "无法访问剪贴板：" + e.Message;
-            Warning.IsVisible = true;
+            Warning.IsVisible = HeaderAlert.IsVisible = true;
+            ToolTip.SetTip(HeaderAlert, WarningText.Text);
         }
     }
 }
