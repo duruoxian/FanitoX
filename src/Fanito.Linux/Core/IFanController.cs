@@ -1,24 +1,28 @@
 namespace Fanito.Core;
 
-/// <summary>
-/// 写风扇的唯一入口。策略（95°C 满速、曲线求值、HandBack、LinkFans）在调用方，
-/// 这里只按“驱动”粒度做事：Linux 上 pwm1 与 pwm2 共用 pwm1_enable，
-/// 因此接口按驱动交还，而不是按单路。
-/// </summary>
+public sealed record FanChannelResult(string Id, bool Success, string? Error = null);
+
+/// <summary>ConfirmedMode 为最近一次确认的档位；部分交还失败时须同时检查 Error 和 Channels。</summary>
+public sealed record FanControlResult(
+    FanMode RequestedMode, FanMode ConfirmedMode, int? Percent,
+    IReadOnlyList<FanChannelResult> Channels, string? Error = null)
+{
+    public bool Success => Error is null && Channels.All(c => c.Success);
+}
+
 public interface IFanController
 {
-    /// <summary>当前是否处于手动接管（pwm1_enable=1）。</summary>
     bool IsManual { get; }
+    FanMode Mode { get; }
+    bool IsProtected { get; }
+    int? Percent { get; }
 
-    /// <summary>读回可控制的风扇及其转速/百分比。</summary>
     Task<IReadOnlyList<FanState>> GetFansAsync(CancellationToken cancellationToken = default);
+    Task<FanControlResult> ApplyModeAsync(FanMode mode, CancellationToken cancellationToken = default);
+    Task<FanControlResult> SetPercentAsync(int percent, CancellationToken cancellationToken = default);
+    Task<FanControlResult> ReleaseAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>按档位施加曲线结果。</summary>
-    Task ApplyModeAsync(FanMode mode, CancellationToken cancellationToken = default);
-
-    /// <summary>手动档：给定统一的百分比（0-100）。</summary>
-    Task SetPercentAsync(int percent, CancellationToken cancellationToken = default);
-
-    /// <summary>交还控制权：Linux 写 pwm1_enable=2，让内核恢复自动。</summary>
-    Task ReleaseAsync(CancellationToken cancellationToken = default);
+    /// <summary>传采集开始时刻；失败时传 null。看门狗独立运行，防止采集阻塞。</summary>
+    void ObserveTemperature(float? chipTemp, DateTimeOffset sampledAt);
+    void CheckFreshness();
 }

@@ -22,6 +22,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Fanito.Windows.Tests" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.7-pre795" />
     <PackageReference Include="System.Management" Version="11.0.0" />
     <PackageReference Include="System.Threading.AccessControl" Version="11.0.0" />

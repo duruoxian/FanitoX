@@ -58,8 +58,7 @@ public sealed class SettingsRuntime : IDisposable
         var tray = TrayHost.Start(context, panel, exit);
         notifier.TrayHint = tray.SetHint;
 
-        var alerts = new AlertMonitor(context.Sensors, context.Settings, notifier);
-        alerts.Start();
+        var alerts = new AlertMonitor(context.Settings, notifier);
 
         var arbitration = new FanArbitration(context.Fans, context.Settings);
         var router = new SingleInstanceRouter(context, panel, exit, modeApplied);

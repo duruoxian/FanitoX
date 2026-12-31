@@ -11,7 +11,21 @@ namespace Fanito.Platform.Linux;
 /// 这里只做文件层的事：探测是否可写、读值、写值。探测策略与权限降级由
 /// <see cref="LinuxFanController"/> 决定。
 /// </summary>
-public sealed class PwmChannel
+internal interface IPwmChannel
+{
+    string Directory { get; }
+    string Id { get; }
+    string DisplayName { get; }
+    string EnablePath { get; }
+    bool CanControl { get; }
+    void ProbeWritable();
+    PwmReading Read();
+    int? ReadEnable();
+    bool TryWriteEnable(int value, out string? error);
+    bool TryWritePwm(int value, out string? error);
+}
+
+public sealed class PwmChannel : IPwmChannel
 {
     /// <summary>pwmN 的满量程。</summary>
     public const int Maximum = 255;
@@ -216,7 +230,17 @@ public readonly record struct PwmReading(int? Raw, float? Percent, int? Enable, 
 /// 只有 platform_profile 的机器（没有 hwmon pwm）的兜底写入口。
 /// 固件通常只接受 quiet / balanced / performance 三种档位，不能给出任意占空比。
 /// </summary>
-public sealed class PlatformProfileChannel
+internal interface IProfileChannel
+{
+    bool CanWrite { get; }
+    string? CurrentProfile { get; }
+    void ProbeWritable();
+    string? Pick(params string[] candidates);
+    string? PreferredReleaseProfile();
+    bool TryWrite(string? profile, out string? error);
+}
+
+public sealed class PlatformProfileChannel : IProfileChannel
 {
     public const string ProfilePath = "/sys/firmware/acpi/platform_profile";
     public const string ChoicesPath = "/sys/firmware/acpi/platform_profile_choices";

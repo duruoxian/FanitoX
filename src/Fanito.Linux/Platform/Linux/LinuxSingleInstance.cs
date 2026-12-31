@@ -47,7 +47,6 @@ public sealed class LinuxSingleInstance : ISingleInstance
     private CancellationTokenSource? _lifetime;
     private Action<string>? _onCommand;
     private SynchronizationContext? _context;
-    private EventHandler? _processExitHandler;
     private bool _primary;
     private bool _disposed;
 
@@ -174,11 +173,8 @@ public sealed class LinuxSingleInstance : ISingleInstance
         _listener = listener;
         _primary = true;
 
-        // UI 层可能不调用 Dispose（Avalonia 关闭过程由 desktop.Shutdown 接管），
-        // 这里挂 ProcessExit 兜底，保证正常退出和 SIGTERM 都清掉 socket。
-        _processExitHandler = (_, _) => ReleaseResources();
-        AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
-
+        // 异常退出时让 OS 在所有 ProcessExit 回调（包括风扇交还）结束后释放锁。
+        // 下次持锁启动时清理残留 socket。
         if (_onCommand is not null)
             StartAcceptLoop();
 
@@ -393,22 +389,9 @@ public sealed class LinuxSingleInstance : ISingleInstance
 
     private void ReleaseResources()
     {
-        // Dispose 与 ProcessExit 可能同时进来；清理要幂等，第二次看到全是 null。
+        // 清理要幂等，第二次看到全是 null。
         lock (_gate)
         {
-            if (_processExitHandler is not null)
-            {
-                try
-                {
-                    AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;
-                }
-                catch
-                {
-                }
-
-                _processExitHandler = null;
-            }
-
             var lifetime = Interlocked.Exchange(ref _lifetime, null);
             if (lifetime is not null)
             {
@@ -439,16 +422,13 @@ public sealed class LinuxSingleInstance : ISingleInstance
             var wasPrimary = _primary;
             _primary = false;
 
-            // 先关句柄再删文件：Windows 上打开中的文件删不掉（Linux 上 unlink 打开中的文件虽然可以，
-            // 但顺序统一后两边行为一致）。
-            lockStream?.Dispose();
-
-            if (wasPrimary)
+            // 持锁删除旧 socket，避免误删快速重启后新实例的 socket。锁文件保留。
+            try
             {
-                // 只删 socket。锁文件留着：删掉它会留下「释放锁 → unlink」的窗口，让另一个进程
-                // 在旧 inode 上拿到锁、紧接着文件被删，第三个进程又能新建同名文件拿到锁。
-                TryDelete(_socketPath);
+                if (wasPrimary)
+                    TryDelete(_socketPath);
             }
+            finally { lockStream?.Dispose(); }
         }
     }
 

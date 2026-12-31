@@ -19,7 +19,14 @@ public sealed class DemoFanController : IFanController
 
     public FanMode Mode => _mode;
 
-    public int Percent => _percent;
+    public int? Percent => _percent;
+    public bool IsProtected => false;
+    public void ObserveTemperature(float? chipTemp, DateTimeOffset sampledAt)
+    {
+        if (chipTemp is float t && float.IsFinite(t))
+            SetTemperature(t);
+    }
+    public void CheckFreshness() { }
 
     public bool IsManual => _mode == FanMode.Manual;
 
@@ -50,7 +57,7 @@ public sealed class DemoFanController : IFanController
         return Task.FromResult(fans);
     }
 
-    public Task ApplyModeAsync(FanMode mode, CancellationToken cancellationToken = default)
+    public Task<FanControlResult> ApplyModeAsync(FanMode mode, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _mode = mode;
@@ -62,23 +69,23 @@ public sealed class DemoFanController : IFanController
             FanMode.Auto => CurvePercent(_chipTemp),
             _ => _percent, // Manual：保留当前百分比，等 SetPercent
         };
-        return Task.CompletedTask;
+        return Task.FromResult(new FanControlResult(_mode, _mode, _percent, []));
     }
 
-    public Task SetPercentAsync(int percent, CancellationToken cancellationToken = default)
+    public Task<FanControlResult> SetPercentAsync(int percent, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _mode = FanMode.Manual;
-        _percent = Math.Clamp(percent, 0, 100);
-        return Task.CompletedTask;
+        _percent = Math.Clamp(percent, 30, 100);
+        return Task.FromResult(new FanControlResult(_mode, _mode, _percent, []));
     }
 
-    public Task ReleaseAsync(CancellationToken cancellationToken = default)
+    public Task<FanControlResult> ReleaseAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _mode = FanMode.Auto;
         _percent = CurvePercent(_chipTemp);
-        return Task.CompletedTask;
+        return Task.FromResult(new FanControlResult(_mode, _mode, _percent, []));
     }
 
     private static int CurvePercent(float chipTemp)

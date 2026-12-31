@@ -50,10 +50,12 @@ public sealed class FanArbitration
 
         try
         {
-            if (!_fans.IsManual)
+            if (!_fans.IsManual && _fans.Mode == FanMode.Auto)
                 return (false, null);
 
-            await _fans.ReleaseAsync(cancellationToken).ConfigureAwait(false);
+            var result = await _fans.ReleaseAsync(cancellationToken).ConfigureAwait(false);
+            if (!result.Success)
+                return (false, result.Error);
             Yielded = true;
             return (true, null);
         }

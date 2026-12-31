@@ -268,7 +268,8 @@ public sealed class MonitorService : IDisposable
     private volatile bool _disposed;
 
     public HistoryStore History { get; }
-    public Snapshot Latest { get; private set; } = new() { Initializing = true };
+    private volatile Snapshot _latest = new() { Initializing = true };
+    public Snapshot Latest => _latest;
     public bool IsDemo { get; }
     public IDataSource? Source => _source;
     public bool IsInitialized => _source is not null;
@@ -344,7 +345,7 @@ public sealed class MonitorService : IDisposable
             Sample = new Sample { Time = DateTime.Now },
             SensorError = message,
         };
-        Latest = snapshot;
+        _latest = snapshot;
         Updated?.Invoke(snapshot);
     }
 
@@ -373,7 +374,22 @@ public sealed class MonitorService : IDisposable
         var sample = new Sample { Time = now };
         var fans = new List<FanInfo>();
         var top = new List<ProcInfo>();
-        source.Read(sample, fans, top, now);
+        try
+        {
+            source.Read(sample, fans, top, now);
+        }
+        catch (Exception ex)
+        {
+            // Preserve the last known write permissions, never the old temperatures.
+            var failed = new Snapshot
+            {
+                Sample = new Sample { Time = now },
+                Fans = Latest.Fans,
+                SensorError = "传感器采集失败：" + ex.Message,
+            };
+            _latest = failed;
+            return failed;
+        }
         FillSample(sample, fans);
 
         var snapshot = new Snapshot
@@ -392,14 +408,14 @@ public sealed class MonitorService : IDisposable
         };
         History.Add(sample);
         History.MaybeSave(now, false);
-        Latest = snapshot;
+        _latest = snapshot;
         return snapshot;
     }
 
     /// <summary>Derived values every sample needs, shared by the live poll and the demo prefill.</summary>
-    private static void FillSample(Sample sample, List<FanInfo> fans)
+    internal static void FillSample(Sample sample, List<FanInfo> fans)
     {
-        sample.ChipTemp = Max(sample.CpuTemp, sample.GpuTemp);
+        sample.ChipTemp = Max(sample.ChipTemp, Max(sample.CpuTemp, sample.GpuTemp));
         sample.TotalPowerW = !sample.OnAc ? sample.BatteryPowerW : Max(sample.CpuPowerW, sample.GpuPowerW, sum: true);
         sample.FanValues = fans.Select(f => f.Rpm ?? f.Percent ?? float.NaN).ToArray();
         sample.FanValuesArePercent = fans.Select(f => f.Rpm is null && f.Percent is not null).ToArray();

@@ -1,11 +1,13 @@
+using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Fanito.Core;
 
 namespace Fanito.Platform.Linux;
 
 /// <summary>
 /// 历史镜像到 AppPaths.HistoryFile（$XDG_STATE_HOME/fanito/thermal-history.json）。
-/// 内存里只保留最近 N 个采样点（默认 1800 = 1 小时 @ 2 秒），落盘走 AtomicFile：
+/// 内存按时间裁剪，容量覆盖最快刷新间隔，落盘走 AtomicFile：
 /// 同目录临时文件（pid + Guid）→ Flush(flushToDisk) → rename 覆盖 → fsync 目录，权限 0600。
 /// 中途被杀掉也不会留下半个 JSON，且两个进程同时落盘也不会争同一个 .tmp。
 /// 读盘失败一律吞掉：历史是展示用数据，不能拖垮进程。
@@ -20,12 +22,35 @@ public sealed class LinuxHistoryStore : IHistoryStore
     private static readonly TimeSpan FileStep = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RunGap = TimeSpan.FromSeconds(10);
 
-    /// <summary>1 小时 @ 2 秒采样。</summary>
-    public const int DefaultCapacity = 1800;
+    /// <summary>最快 300 ms 刷新时也覆盖完整 1 小时，另留 30 秒余量和端点。</summary>
+    public const int DefaultCapacity = 3630 * 1000 / 300 + 1;
+
+    private static readonly JsonSerializerOptions HistoryJson = new()
+    {
+        Converters = { new FiniteNumber<float>(), new FiniteNumber<double>() },
+    };
+
+    // 标量缺测用 null；float[] 的空槽在读回时恢复成 NaN，保留 ID 和下标。
+    private sealed class FiniteNumber<T> : JsonConverter<T> where T : struct, IFloatingPointIeee754<T>
+    {
+        public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+            => reader.TokenType == JsonTokenType.Null ? T.NaN : T.CreateTruncating(reader.GetDouble());
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        {
+            if (!T.IsFinite(value))
+                writer.WriteNullValue();
+            else if (value is float single)
+                writer.WriteNumberValue(single);
+            else
+                writer.WriteNumberValue(double.CreateChecked(value));
+        }
+    }
 
     private readonly List<HistoryPoint> _points = new();
     private readonly object _sync = new();
     private readonly int _capacity;
+    private DateTime _lastSaveErrorUtc = DateTime.MinValue;
     private DateTime _lastSave = DateTime.MinValue;
 
     public LinuxHistoryStore()
@@ -178,7 +203,7 @@ public sealed class LinuxHistoryStore : IHistoryStore
         if (root.ValueKind == JsonValueKind.Array)
         {
             legacyUnits = true;
-            return root.Deserialize<List<SensorSnapshot>>();
+            return root.Deserialize<List<SensorSnapshot>>(HistoryJson);
         }
 
         if (root.ValueKind != JsonValueKind.Object || !TryProperty(root, "samples", out var samples))
@@ -189,7 +214,7 @@ public sealed class LinuxHistoryStore : IHistoryStore
             version = value;
 
         legacyUnits = version < HistoryFormatVersion;
-        return samples.Deserialize<List<SensorSnapshot>>();
+        return samples.Deserialize<List<SensorSnapshot>>(HistoryJson);
     }
 
     private static bool TryProperty(JsonElement element, string name, out JsonElement value)
@@ -263,7 +288,7 @@ public sealed class LinuxHistoryStore : IHistoryStore
             {
                 version = HistoryFormatVersion,
                 samples = copy,
-            });
+            }, HistoryJson);
             // 历史是展示数据，仍然给 0600：同机其他用户没有理由读你的温度曲线。
             AtomicFile.Write(
                 path,
@@ -274,27 +299,37 @@ public sealed class LinuxHistoryStore : IHistoryStore
                                       or UnauthorizedAccessException
                                       or NotSupportedException
                                       or ArgumentException
+                                      or JsonException
                                       or System.Security.SecurityException)
         {
-            // 历史落盘失败不影响采集与控制。
+            var now = DateTime.UtcNow;
+            if (now - _lastSaveErrorUtc >= SaveInterval)
+            {
+                _lastSaveErrorUtc = now;
+                Console.Error.WriteLine($"历史保存失败：{e.Message}");
+            }
         }
     }
 
-    /// <summary>落盘前按 2s 抽稀，和 Windows 版的 FileStep 一致。</summary>
+    /// <summary>每个 2 秒桶保留芯片温度最高的整帧，同温时取最新值。</summary>
     private List<SensorSnapshot> Downsample()
     {
-        var list = new List<SensorSnapshot>(_points.Count);
-        var last = DateTime.MinValue;
+        var list = new List<SensorSnapshot>();
         foreach (var point in _points)
         {
-            if (list.Count == 0 || point.Time - last >= FileStep)
-            {
-                list.Add(point.Values);
-                last = point.Time;
-            }
+            var sample = point.Values;
+            if (list.Count == 0 || sample.Time.Ticks / FileStep.Ticks != list[^1].Time.Ticks / FileStep.Ticks)
+                list.Add(sample);
+            else if (Peak(sample) >= Peak(list[^1]))
+                list[^1] = sample;
         }
-
         return list;
+
+        static float Peak(SensorSnapshot sample)
+            => Math.Max(Temperature(sample.ChipTemp), Math.Max(Temperature(sample.CpuTemp), Temperature(sample.GpuTemp)));
+
+        static float Temperature(float? value)
+            => value is float temperature && float.IsFinite(temperature) ? temperature : float.NegativeInfinity;
     }
 
     private void Trim(DateTime now)

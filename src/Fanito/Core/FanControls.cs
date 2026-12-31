@@ -9,6 +9,8 @@ public interface IFanControl
     string Id { get; }
     float MinPercent { get; }
     float MaxPercent { get; }
+    // Some controls need a periodic check even for an unchanged target.
+    bool RequiresRefresh => false;
 
     /// <summary>Applies a percent. Only called outside Auto mode; called again with the same value as a keep-alive.</summary>
     void Set(float percent);
@@ -65,13 +67,16 @@ public sealed class HpFanHub : IDisposable
     /// <summary>Lowest manual target ever sent (about 1800 rpm). Level 0 means automatic and is only used to release.</summary>
     public const int FloorLevel = 18;
     private const int DefaultMaxLevel = 58;
-    private const int OffTargetRpm = 600;
     private const int FallingRpm = 150;
     private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan MaintainInterval = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(300);
 
-    private readonly HpBios _bios = new();
+    private readonly IHpMailbox _bios;
+    private readonly TimeProvider _clock;
+    private readonly Action<string> _log;
+    private long _lastRenewal;
+    private bool _disposed;
     private readonly object _sync = new();
     private byte _desiredCpu, _desiredGpu, _writtenCpu, _writtenGpu;
     private int _maxLevel = DefaultMaxLevel;
@@ -81,14 +86,19 @@ public sealed class HpFanHub : IDisposable
     private bool _active;
     private int _offTargetReads;
     private int _seenMaxCpu, _seenMaxGpu, _prevCpu = -1, _prevGpu = -1;
-    private DateTime _lastWrite = DateTime.MinValue;
+    private long? _lastWrite;
     private Timer? _pending;
     private byte[]? _lastSpeeds;
     private string? _readError;
     private string? _writeError;
 
-    public HpFanHub()
+    public HpFanHub() : this(new HpBios(), TimeProvider.System, App.Log) { }
+
+    internal HpFanHub(IHpMailbox bios, TimeProvider clock, Action<string> log)
     {
+        _bios = bios;
+        _clock = clock;
+        _log = log;
         Cpu = new Level(this, isCpu: true);
         Gpu = new Level(this, isCpu: false);
     }
@@ -96,9 +106,13 @@ public sealed class HpFanHub : IDisposable
     public IFanControl Cpu { get; }
     public IFanControl Gpu { get; }
     /// <summary>Last read or write failure of the mailbox; cleared only when the matching call succeeds again.</summary>
-    public string? Error => _writeError ?? _readError;
+    public string? Error => _maxLevel < FloorLevel
+        ? $"固件风扇最高档 {_maxLevel} 低于安全下限 {FloorLevel}，仅监测转速。"
+        : _writeError ?? _readError;
     public FanTable? Table { get; private set; }
-    public bool SoftwareFanControl => _softwareFanControl;
+    public bool SoftwareFanControl => _softwareFanControl && _maxLevel >= FloorLevel;
+    private TimeSpan SinceWrite => _lastWrite is long timestamp
+        ? _clock.GetElapsedTime(timestamp) : TimeSpan.MaxValue;
 
     /// <summary>Reads the static fan information once. True when the mailbox answered.</summary>
     public bool Initialize()
@@ -119,13 +133,13 @@ public sealed class HpFanHub : IDisposable
             }
             catch (Exception ex)
             {
-                App.Log("hp init: " + ex.Message);
+                _log("hp init: " + ex.Message);
                 _alive = false;
             }
         }
 
         if (!_alive)
-            App.Log("hp mailbox unavailable: " + _bios.LastError);
+            _log("hp mailbox unavailable: " + _bios.LastError);
         return _alive;
     }
 
@@ -152,7 +166,7 @@ public sealed class HpFanHub : IDisposable
         if (speeds is not { Length: >= 2 })
             return false;
 
-        bool controllable = _softwareFanControl && writable;
+        bool controllable = SoftwareFanControl && writable;
         float minRpm = _minLevel * 100f, maxRpm = _maxLevel * 100f;
         fans.Add(new FanInfo(Cpu.Id, "CPU 风扇", speeds[0] * 100f, minRpm, maxRpm, null, controllable));
         fans.Add(new FanInfo(Gpu.Id, "GPU 风扇", speeds[1] * 100f, minRpm, maxRpm, null, controllable));
@@ -187,7 +201,7 @@ public sealed class HpFanHub : IDisposable
         lock (_sync)
         {
             int cpu = speeds[0] * 100, gpu = speeds.Length > 1 ? speeds[1] * 100 : 0;
-            if (!_active || DateTime.Now - _lastWrite < SettleTime)
+            if (!_active || SinceWrite < SettleTime)
             {
                 _seenMaxCpu = _seenMaxGpu = 0;
                 _prevCpu = _prevGpu = -1;
@@ -212,12 +226,10 @@ public sealed class HpFanHub : IDisposable
             if (_offTargetReads < 3)
                 return;
 
-            App.Log($"fans below target (cpu {cpu} vs {cpuTarget}, gpu {gpu} vs {gpuTarget}); re-entering user-defined state");
+            _log($"fans below target (cpu {cpu} vs {cpuTarget}, gpu {gpu} vs {gpuTarget}); re-entering user-defined state");
             _offTargetReads = 0;
             _active = false;
-            // Never write the mailbox from inside a sensor read: that would stall the poll thread for three
-            // WMI round trips. Hand the re-entry to the hub's own timer instead.
-            ScheduleReenter();
+            // The next writer tick checks permissions before re-entering, even at a constant target.
         }
     }
 
@@ -225,9 +237,9 @@ public sealed class HpFanHub : IDisposable
     {
         lock (_sync)
         {
-            byte level = percent <= 0
-                ? (byte)0
-                : (byte)Math.Clamp(Math.Round(percent / 100f * _maxLevel), FloorLevel, _maxLevel);
+            if (!SoftwareFanControl || _disposed)
+                return;
+            byte level = (byte)Math.Clamp(Math.Round(percent / 100f * _maxLevel), FloorLevel, _maxLevel);
             if (cpu)
                 _desiredCpu = level;
             else
@@ -250,15 +262,18 @@ public sealed class HpFanHub : IDisposable
 
     private void Flush(bool force)
     {
+        if (_disposed || !SoftwareFanControl)
+            return;
         bool changed = _desiredCpu != _writtenCpu || _desiredGpu != _writtenGpu;
-        TimeSpan sinceWrite = DateTime.Now - _lastWrite;
-        if (!changed)
-        {
-            // Nothing new to apply: only the periodic keep-alive is worth a mailbox write.
-            if (!_active || sinceWrite < MaintainInterval)
-                return;
-        }
-        else if (!force && sinceWrite < Debounce)
+        bool bothAuto = _desiredCpu == 0 && _desiredGpu == 0;
+        // A bare level change does not renew the 120 s firmware lease.
+        TimeSpan elapsed = _clock.GetElapsedTime(_lastRenewal);
+        if (elapsed >= TimeSpan.FromSeconds(120))
+            _active = false; // e.g. resumed after the mailbox timed out
+        bool renew = _active && !bothAuto && elapsed >= MaintainInterval;
+        if (!changed && !renew && (_active || bothAuto) && _writeError is null)
+            return;
+        if (changed && !renew && !force && SinceWrite < Debounce)
         {
             // A slider drag arrives as a burst; don't hammer the mailbox for every pixel.
             _pending?.Dispose();
@@ -268,13 +283,15 @@ public sealed class HpFanHub : IDisposable
 
         _pending?.Dispose();
         _pending = null;
-        bool bothAuto = _desiredCpu == 0 && _desiredGpu == 0;
-        bool applied = Write(bothAuto, changed);
+        bool entering = !_active && !bothAuto;
+        bool applied = Write(bothAuto, renew);
         if (applied)
         {
             _writtenCpu = _desiredCpu;
             _writtenGpu = _desiredGpu;
-            _lastWrite = DateTime.Now;
+            _lastWrite = _clock.GetTimestamp();
+            if (entering || renew)
+                _lastRenewal = _lastWrite.Value;
             _active = !bothAuto;
             _writeError = null;
         }
@@ -285,7 +302,7 @@ public sealed class HpFanHub : IDisposable
     }
 
     /// <summary>Writes the levels with a small, bounded number of retries; a mailbox write can fail transiently.</summary>
-    private bool Write(bool bothAuto, bool changed)
+    private bool Write(bool bothAuto, bool renew)
     {
         // The full sequence (0x10 + max-fan off + levels) is only used to enter the state, and repeating it
         // too often makes the firmware drop that state, so it gets a single retry.
@@ -294,14 +311,14 @@ public sealed class HpFanHub : IDisposable
         {
             bool ok = !_active || bothAuto
                 ? _bios.WriteLevels(_desiredCpu, _desiredGpu)
-                : changed
-                    ? _bios.WriteFanLevels(_desiredCpu, _desiredGpu)
-                    : _bios.MaintainLevels(_desiredCpu, _desiredGpu);
+                : renew
+                    ? _bios.MaintainLevels(_desiredCpu, _desiredGpu)
+                    : _bios.WriteFanLevels(_desiredCpu, _desiredGpu);
             if (ok)
                 return true;
             if (attempt >= attempts)
             {
-                App.Log("hp fan write failed: " + _bios.LastError);
+                _log("hp fan write failed: " + _bios.LastError);
                 return false;
             }
 
@@ -309,24 +326,11 @@ public sealed class HpFanHub : IDisposable
         }
     }
 
-    /// <summary>Runs a re-entry on the hub's timer, off the sensor-read thread.</summary>
-    private void ScheduleReenter()
-    {
-        _pending?.Dispose();
-        _pending = new Timer(_ =>
-        {
-            lock (_sync)
-            {
-                if (_alive)
-                    Flush(force: true);
-            }
-        }, null, TimeSpan.FromMilliseconds(250), Timeout.InfiniteTimeSpan);
-    }
-
     public void Dispose()
     {
         lock (_sync)
         {
+            _disposed = true;
             _pending?.Dispose();
             _pending = null;
             _bios.Dispose();
@@ -349,6 +353,7 @@ public sealed class HpFanHub : IDisposable
         // Math.Clamp throw for every write.
         public float MinPercent => Math.Min(100f, 100f * FloorLevel / Math.Max(1, _hub._maxLevel));
         public float MaxPercent => 100f;
+        public bool RequiresRefresh => true;
 
         public void Set(float percent) => _hub.Request(_cpu, percent);
 

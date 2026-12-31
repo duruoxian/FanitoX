@@ -20,9 +20,10 @@ public sealed class LhmReader
         IsControllerEnabled = true,
     };
     private readonly Dictionary<string, IControl> _controls = new();
-    private int _gpuRank;
     private bool _triedPawnIo;
     private bool _cpuTempSeen;
+    // A different, cooler adapter cannot confirm that the hot one recovered.
+    private readonly Dictionary<string, int> _hotGpus = new();
 
     public bool IsOpen { get; private set; }
     public string? Error { get; private set; }
@@ -161,30 +162,85 @@ public sealed class LhmReader
         if (!IsOpen)
             return;
 
+        Error = null;
+        var gpu = new GpuFrame();
         foreach (var hardware in _computer.Hardware)
         {
-            ReadHardware(hardware, sample, fans);
+            ReadHardware(hardware, sample, fans, ref gpu);
             foreach (var sub in hardware.SubHardware)
-                ReadHardware(sub, sample, fans);
+                ReadHardware(sub, sample, fans, ref gpu);
         }
 
+        if (gpu.Name is not null)
+            GpuName = gpu.Name;
+        // The display prefers a discrete GPU. Cooling must also protect a hotter secondary GPU.
+        gpu.Finish(sample);
+        if (_hotGpus.Count > 0 && sample.ChipTemp is not >= FanController.EmergencyTempC)
+            Error ??= "等待高温显卡连续两次确认降温";
         if (sample.CpuTemp is not null)
             _cpuTempSeen = true;
     }
 
-    private void ReadHardware(IHardware hardware, Sample sample, List<FanInfo> fans)
+    // One instance per poll. A sleeping adapter must not shadow values from an active adapter.
+    internal struct GpuFrame
     {
+        private int _temperatureRank, _loadRank, _powerRank, _clockRank, _nameRank;
+        public string? Name { get; private set; }
+        private float? _peakTemperature;
+
+        public readonly void Finish(Sample sample) => sample.ChipTemp = _peakTemperature;
+
+        public void Add(Sample sample, int rank, string name, float? temperature, float? load, float? power, float? clock)
+        {
+            if (temperature is float t)
+            {
+                _peakTemperature = Math.Max(_peakTemperature ?? t, t);
+                if (rank > _temperatureRank)
+                {
+                    _temperatureRank = rank;
+                    sample.GpuTemp = t;
+                }
+            }
+            if (load.HasValue && rank > _loadRank)
+            {
+                _loadRank = rank;
+                sample.GpuLoad = load;
+            }
+            if (power.HasValue && rank > _powerRank)
+            {
+                _powerRank = rank;
+                sample.GpuPowerW = power;
+            }
+            if (clock.HasValue && rank > _clockRank)
+            {
+                _clockRank = rank;
+                sample.GpuClockMhz = clock;
+            }
+            // Prefer the adapter which provided the displayed temperature.
+            int nameRank = temperature.HasValue ? rank + 10 : rank;
+            if (nameRank > _nameRank)
+            {
+                _nameRank = nameRank;
+                Name = name;
+            }
+        }
+    }
+
+    private void ReadHardware(IHardware hardware, Sample sample, List<FanInfo> fans, ref GpuFrame gpu)
+    {
+        var type = hardware.HardwareType;
+        bool isCpu = type == HardwareType.Cpu;
+        bool isGpu = type is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
         try
         {
             hardware.Update();
         }
-        catch
+        catch (Exception ex)
         {
+            if (isCpu || isGpu)
+                Error = "芯片传感器读取失败：" + ex.Message;
+            return; // Sensor.Value may still hold the previous reading.
         }
-
-        var type = hardware.HardwareType;
-        bool isCpu = type == HardwareType.Cpu;
-        bool isGpu = type is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
         bool isBattery = type == HardwareType.Battery;
         bool isStorage = type == HardwareType.Storage;
 
@@ -307,28 +363,21 @@ public sealed class LhmReader
         {
             // Hybrid graphics expose the iGPU too; keep the discrete GPU's readings.
             int rank = type == HardwareType.GpuNvidia ? 3 : type == HardwareType.GpuAmd ? 2 : 1;
-            bool prefer = rank > _gpuRank;
-            _gpuRank = Math.Max(_gpuRank, rank);
-            if (string.IsNullOrEmpty(GpuName) || prefer)
-                GpuName = hardware.Name ?? "";
-
-            // Only overwrite what this GPU actually reported: a sleeping dGPU returning null must not wipe
-            // the iGPU readings that were already collected.
             float? temperature = Positive(gpuTempCore) ?? Positive(gpuTemp);
             float? load = Finite(gpuLoadCore) ?? Finite(gpuLoad);
             float? power = Positive(gpuPower);
             float? clock = Positive(gpuClock);
-            if (prefer)
+            string id = hardware.Identifier.ToString();
+            if (temperature >= FanController.EmergencyTempC)
+                _hotGpus[id] = 0;
+            else if (_hotGpus.ContainsKey(id))
             {
-                if (temperature is not null)
-                    sample.GpuTemp = temperature;
-                if (load is not null)
-                    sample.GpuLoad = load;
-                if (power is not null)
-                    sample.GpuPowerW = power;
-                if (clock is not null)
-                    sample.GpuClockMhz = clock;
+                if (temperature is not < 90)
+                    _hotGpus[id] = 0;
+                else if (++_hotGpus[id] >= 2)
+                    _hotGpus.Remove(id);
             }
+            gpu.Add(sample, rank, hardware.Name ?? "", temperature, load, power, clock);
         }
         else if (isBattery && designedCapacity.GetValueOrDefault() > 0 && fullCapacity.GetValueOrDefault() > 0)
         {

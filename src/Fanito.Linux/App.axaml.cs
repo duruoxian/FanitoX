@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Fanito.Core;
 using Fanito.Platform;
+using Fanito.Platform.Linux;
 using Fanito.UI.Chrome;
 using Fanito.UI.Settings;
 
@@ -29,15 +30,14 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var paths = AppPaths.ForCurrentUser();
+            ISingleInstance? instance = null;
 
             try
             {
-                Services = PlatformServices.CreateDefault(paths, Options.Demo);
-
                 try
                 {
                     // 目录收紧到 0700；写不进去不阻止启动（设置页会把保存失败显示出来）。
-                    Services.Paths.EnsureDirectories();
+                    paths.EnsureDirectories();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
@@ -46,6 +46,22 @@ public partial class App : Application
 
                 // 生命周期不靠窗口数量决定：面板关闭只隐藏、托盘常驻，退出统一走 Shutdown()。
                 desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+                if (Options.Demo)
+                    Services = PlatformServices.CreateDemo(paths);
+                else
+                {
+                    instance = new LinuxSingleInstance(paths);
+                    if (!instance.TryBecomePrimary())
+                    {
+                        instance.TrySend(ForwardCommand(Options));
+                        instance.Dispose();
+                        desktop.Shutdown();
+                        base.OnFrameworkInitializationCompleted();
+                        return;
+                    }
+                    Services = PlatformServices.CreateLinux(paths, instance);
+                }
 
                 Context = new SettingsContext
                 {
@@ -59,15 +75,6 @@ public partial class App : Application
                     IsDemo = Services.IsDemo,
                 };
 
-                if (!Services.SingleInstance.TryBecomePrimary())
-                {
-                    // 已有实例：只转发意图，转发完就干净退出。
-                    Services.SingleInstance.TrySend(ForwardCommand(Options));
-                    desktop.Shutdown();
-                    base.OnFrameworkInitializationCompleted();
-                    return;
-                }
-
                 _window = new PanelWindow(Context);
                 desktop.MainWindow = _window;
 
@@ -78,6 +85,7 @@ public partial class App : Application
                     ExitApplication,
                     // 单实例 --mode 已在硬件上生效，还得把面板档位同步过去。
                     mode => _window?.ApplyExternalMode(mode));
+                _window.Sampled += _runtime.Alerts.Observe;
                 Services.SingleInstance.StartListening(_runtime.Router.Handle);
 
                 desktop.Exit += OnExit;
@@ -89,6 +97,12 @@ public partial class App : Application
             {
                 // 单实例目录不可用时不降级为「当首个实例继续跑」——那会双开并各自写 pwm。
                 // 其他启动期异常也同样收口：打印原因后退出，而不是带着半初始化的 UI 继续。
+                desktop.Exit -= OnExit;
+                _window?.AllowClose();
+                if (Services is not null)
+                    Cleanup();
+                else
+                    instance?.Dispose();
                 Console.Error.WriteLine($"启动失败：{e.Message}");
                 desktop.Shutdown();
             }
@@ -129,16 +143,19 @@ public partial class App : Application
     public void RequestExit() => ExitApplication();
 
     private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
+        => Cleanup();
+
+    private void Cleanup()
     {
-        _runtime?.Dispose();
-        _runtime = null;
-
-        _window?.Dispose();
-        _window = null;
-
-        Services.SingleInstance.Dispose();
-
-        // 交还 pwm1_enable=2 / platform_profile 原始档位。
-        (Services.Fans as IDisposable)?.Dispose();
+        try
+        {
+            _window?.Dispose();
+            _runtime?.Dispose();
+        }
+        finally
+        {
+            try { (Services.Fans as IDisposable)?.Dispose(); }
+            finally { Services.SingleInstance.Dispose(); }
+        }
     }
 }

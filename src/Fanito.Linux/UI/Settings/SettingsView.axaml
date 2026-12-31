@@ -310,7 +310,7 @@
         <StackPanel Spacing="9">
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="2">
-              <TextBlock Classes="CardTitle" Text="超限提醒" />
+              <TextBlock Classes="CardTitle" Text="CPU 温度提醒" />
               <TextBlock Classes="CardHint" Text="读数连续 30 秒超限才通知；同一项 5 分钟内不重复。" />
             </StackPanel>
             <ToggleSwitch x:Name="AlertSwitch"

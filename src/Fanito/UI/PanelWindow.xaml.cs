@@ -630,6 +630,9 @@ public partial class PanelWindow : Window
             if (showManual && !row.Slider.IsMouseCaptureWithin)
             {
                 _syncing = true;
+                var range = _app.Fans.ManualRange(fan.Id);
+                row.Slider.Maximum = range.Maximum;
+                row.Slider.Minimum = range.Minimum;
                 row.Slider.Value = Math.Round(_app.Fans.ManualSpeed(fan.Id));
                 row.ManualLabel.Text = row.Slider.Value.ToString("0", CultureInfo.InvariantCulture) + "%";
                 _syncing = false;

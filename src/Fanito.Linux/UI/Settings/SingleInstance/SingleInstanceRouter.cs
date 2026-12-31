@@ -86,6 +86,8 @@ public sealed class SingleInstanceRouter
             var applied = await ApplyModeAsync(mode).ConfigureAwait(true);
             if (applied is FanMode appliedMode)
                 _modeApplied?.Invoke(appliedMode);
+            else if (_panel() is Fanito.UI.Chrome.PanelWindow panel)
+                panel.ShowControlError(LastModeError ?? "无法识别风扇档位");
         }
 
         // --tab（或 settings 命令）一律打开设置页；面板与设置不叠在一起。
@@ -98,16 +100,16 @@ public sealed class SingleInstanceRouter
         ShowPanel();
     }
 
-    private async Task<FanMode?> ApplyModeAsync(string raw)
+    internal async Task<FanMode?> ApplyModeAsync(string raw)
     {
         if (!TryParseMode(raw, out var mode))
             return null;
 
         try
         {
-            await _context.Fans.ApplyModeAsync(mode).ConfigureAwait(true);
-            LastModeError = null;
-            return mode;
+            var result = await _context.Fans.ApplyModeAsync(mode).ConfigureAwait(true);
+            LastModeError = result.Error;
+            return result.Success ? result.ConfirmedMode : null;
         }
         catch (Exception e) when (e is IOException
                                       or UnauthorizedAccessException

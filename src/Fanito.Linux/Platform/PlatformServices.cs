@@ -19,21 +19,18 @@ public sealed class PlatformServices
     public required AppPaths Paths { get; init; }
     public bool IsDemo { get; init; }
 
-    public static PlatformServices CreateDefault(AppPaths paths, bool demo)
-        => demo ? CreateDemo(paths) : CreateLinux(paths);
-
-    public static PlatformServices CreateLinux(AppPaths paths) => new()
+    public static PlatformServices CreateLinux(AppPaths paths, ISingleInstance primary) => new()
     {
         Paths = paths,
         IsDemo = false,
         Sensors = new LinuxSensorSource(),
-        Fans = new LinuxFanController(paths),
         // 三个实现都使用原子写/真实单实例；JsonSettingsStore / JsonHistoryStore /
         // UnixSocketSingleInstance / DesktopAutoStart 曾是未实现的桩，不能接在这里。
         Settings = new LinuxSettingsStore(paths),
         History = new LinuxHistoryStore(paths),
         AutoStart = new LinuxAutoStart(paths),
-        SingleInstance = new LinuxSingleInstance(paths),
+        SingleInstance = primary,
+        Fans = new LinuxFanController(paths),
     };
 
     public static PlatformServices CreateDemo(AppPaths paths) => new()

@@ -321,8 +321,8 @@ public partial class PanelView : UserControl
         {
             if (!_initialized || _syncing || radio.IsChecked != true)
                 return;
-            Mode = mode;
             ModeRequested?.Invoke(mode);
+            SyncMode();
         };
     }
 
@@ -376,7 +376,7 @@ public partial class PanelView : UserControl
         for (int i = 0; i < sample.FanValues.Length; i++)
         {
             float value = sample.FanValues[i];
-            if (float.IsNaN(value))
+            if (!float.IsFinite(value))
                 continue;
 
             bool percent = i < sample.FanValuesArePercent.Length && sample.FanValuesArePercent[i];
@@ -485,16 +485,6 @@ public partial class PanelView : UserControl
             slot));
     }
 
-    /// <summary>该路风扇在当前窗口里有没有可画的点。</summary>
-    private bool HasHistoryValue(int index)
-        => _window.Any(point => index < point.Values.FanValues.Length && float.IsFinite(point.Values.FanValues[index]));
-
-    /// <summary>窗口里某一路的读数；没有或 NaN 给 0，只用于求轴上限。</summary>
-    private static double ValueAt(HistoryPoint point, int index)
-        => index < point.Values.FanValues.Length && float.IsFinite(point.Values.FanValues[index])
-            ? point.Values.FanValues[index]
-            : 0;
-
     private void UpdateFans(Snapshot snapshot)
     {
         var allFans = snapshot.Fans.Select((fan, index) => (Fan: fan, Index: index)).ToList();
@@ -504,7 +494,7 @@ public partial class PanelView : UserControl
         // 免得这类机型在升级后整块风扇历史消失。
         var chartFans = hasRpm
             ? allFans.Where(x => x.Fan.Rpm.HasValue).ToList()
-            : allFans.Where(x => x.Fan.Percent.HasValue || HasHistoryValue(x.Index)).ToList();
+            : allFans.Where(x => x.Fan.Percent.HasValue || _window.Any(p => p.Values.FanValue(x.Fan.Id, x.Index, true).HasValue)).ToList();
         FanChartSection.IsVisible = chartFans.Count > 0;
         if (chartFans.Count > 0)
         {
@@ -518,7 +508,7 @@ public partial class PanelView : UserControl
                 foreach (var point in _window)
                 {
                     foreach (var x in chartFans)
-                        peakRpm = Math.Max(peakRpm, ValueAt(point, x.Index));
+                        peakRpm = Math.Max(peakRpm, point.Values.FanValue(x.Fan.Id, x.Index, false) ?? 0);
                 }
 
                 // 历史窗口里可能还留着升级前的占空比旧点；当前读数也要算进上限，正在转的风扇不会被截顶。
@@ -540,22 +530,22 @@ public partial class PanelView : UserControl
                 .Select((x, k) => new ChartSeries(
                     x.Fan.Name,
                     _window
-                        .Select(point => x.Index < point.Values.FanValues.Length && !float.IsNaN(point.Values.FanValues[x.Index])
-                            ? (double?)point.Values.FanValues[x.Index]
-                            : null)
+                        .Select(point => (double?)point.Values.FanValue(x.Fan.Id, x.Index, !hasRpm))
                         .ToList(),
                     k))
                 .ToList();
         }
 
         EnsureFanRows(snapshot.Fans);
+        bool manualShown = false;
 
         for (int i = 0; i < _rows.Count && i < snapshot.Fans.Count; i++)
         {
             var fan = snapshot.Fans[i];
             float manualSpeed = ManualSpeeds.TryGetValue(fan.Id, out float speed) ? speed : 50f;
             float? target = fan.Controllable && FanTargets.TryGetValue(fan.Id, out float value) ? value : null;
-            _rows[i].Apply(fan, Mode, manualSpeed, target);
+            _rows[i].Apply(fan, manualShown ? FanMode.Auto : Mode, manualSpeed, target);
+            manualShown |= fan.Controllable;
         }
     }
 

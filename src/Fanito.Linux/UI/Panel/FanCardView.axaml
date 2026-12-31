@@ -33,16 +33,17 @@
       <Grid x:Name="ManualPanel"
             Grid.Row="4"
             Margin="0,4,0,-3"
-            ColumnDefinitions="*,40"
+            ColumnDefinitions="Auto,*,40"
             IsVisible="False">
-        <Slider x:Name="SpeedSlider"
-                Minimum="0"
+        <TextBlock Text="全部风扇" VerticalAlignment="Center" FontSize="11" />
+        <Slider x:Name="SpeedSlider" Grid.Column="1"
+                Minimum="30"
                 Maximum="100"
                 TickFrequency="1"
                 IsSnapToTickEnabled="True"
                 VerticalAlignment="Center" />
         <TextBlock x:Name="ManualLabel"
-                   Grid.Column="1"
+                   Grid.Column="2"
                    FontSize="12"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource TextPrimary}"

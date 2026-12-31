@@ -5,12 +5,23 @@ namespace Fanito.Core;
 
 public sealed record FanTable(int FanCount, int MinLevel, int MaxLevel);
 
+internal interface IHpMailbox : IDisposable
+{
+    string? LastError { get; }
+    bool ReadSoftwareFanControl();
+    FanTable? ReadFanTable();
+    byte[]? ReadFanSpeeds();
+    bool WriteLevels(byte cpuLevel, byte gpuLevel);
+    bool WriteFanLevels(byte cpuLevel, byte gpuLevel);
+    bool MaintainLevels(byte cpuLevel, byte gpuLevel);
+}
+
 /// <summary>
 /// HP's BIOS WMI mailbox (root\wmi, class hpqBIntM): the interface Omen Gaming Hub uses for fans on Omen / Victus.
 /// Command numbers and layouts follow the Linux hp-wmi driver. Reads have no side effects; only
 /// <see cref="WriteLevels"/> changes fan state. Needs an elevated process to see the WMI instances.
 /// </summary>
-public sealed class HpBios : IDisposable
+public sealed class HpBios : IHpMailbox
 {
     private const string Scope = @"root\wmi";
     private const string MethodClass = "hpqBIntM";

@@ -34,6 +34,20 @@ public sealed class SensorSnapshot
     public bool OnAc { get; set; }
     public float? BatteryPowerW { get; set; }
     public float? TotalPowerW { get; set; }
+    /// <summary>真实设备使用 PwmChannel.Id。演示与旧数据没有 ID。</summary>
+    public string[] FanIds { get; set; } = Array.Empty<string>();
+
+    internal float? FanValue(string id, int fallbackIndex, bool percent)
+    {
+        // 老版本只收集 fanN_input，不能将旧下标猜成真实 hwmon 通道。
+        int index = FanIds.Length > 0 ? Array.IndexOf(FanIds, id)
+            : id.StartsWith("hwmon", StringComparison.Ordinal) || id == "acpi:platform_profile" ? -1 : fallbackIndex;
+        if (index < 0 || index >= FanValues.Length || !float.IsFinite(FanValues[index]))
+            return null;
+        bool isPercent = index < FanValuesArePercent.Length && FanValuesArePercent[index];
+        return isPercent == percent ? FanValues[index] : null;
+    }
+
     public float[] FanValues { get; set; } = Array.Empty<float>();
 
     /// <summary>

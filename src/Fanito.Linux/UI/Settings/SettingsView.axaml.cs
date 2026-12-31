@@ -247,12 +247,13 @@ public partial class SettingsView : UserControl
 
         try
         {
-            if (enable)
-                await _context.Fans.ApplyModeAsync(FanMode.Balanced);
-            else
-                await _context.Fans.ReleaseAsync();
+            var result = enable
+                ? await _context.Fans.ApplyModeAsync(FanMode.Balanced)
+                : await _context.Fans.ReleaseAsync();
+            if (!result.Success)
+                throw new InvalidOperationException(result.Error);
 
-            SetStatus(enable ? "已接管风扇（均衡曲线）。" : "已交还内核自动控制。");
+            SetStatus(enable ? "已切换到均衡预设。" : "已交还固件自动控制。");
             _yieldedByDetection = false;
         }
         catch (Exception ex) when (IsRecoverable(ex))
@@ -580,7 +581,7 @@ public partial class SettingsView : UserControl
     {
         try
         {
-            return _context?.Fans.IsManual == true;
+            return _context is { } context && (context.Fans.Mode != FanMode.Auto || context.Fans.IsManual);
         }
         catch (Exception ex) when (IsRecoverable(ex))
         {

@@ -25,7 +25,9 @@ Windows / Linux 上的风扇调速与温度监控（程序名沿用 **Fanito**�
 
 - 读 CPU 温度 / 功耗和控制风扇需要管理员权限，启动时弹一次 UAC；普通权限也能看 CPU、内存、网速、磁盘和电池。
 - 没有数字签名，SmartScreen 会拦一下：「更多信息」→「仍要运行」。
-- HP 风扇写入只在主板 `8BBE`（Victus 16-r0xxx）启用，其他机型只读；任何模式下芯片温度 ≥ 95 °C 都会强制最高档。
+- HP 风扇写入只在主板 `8BBE`（Victus 16-r0xxx）启用，其他机型只读。固件上限低于 18 档时禁用 HP 写入。
+- 自动模式由固件管理。应用接管时，芯片温度达到 95 °C、温度失联或样本过期会请求最高档，连续两帧有效降温后恢复。硬件拒写时无法保证实际转速，请检查提示和转速读数。
+- Linux 的 PWM 手动档联动所有可控风扇，下限沿用安静档 30%，未验证为各机型的最低安全转速。只有 platform_profile 时只切换固件支持的预设，转速仍由固件决定。
 - 设置、历史、日志在 `%LOCALAPPDATA%\Fanito\`。
 
 </details>
@@ -74,7 +76,7 @@ Linux 版：`fanito --demo --render-dir=<目录>`（Avalonia Headless + Skia，�
 | 温度历史 10 / 30 / 60 分钟，悬停看当时数值 | 已实现 | 已接线（历史写 `$XDG_STATE_HOME/fanito/thermal-history.json`，默认 30 分钟） |
 | 风扇转速与转速历史 | 已实现（LibreHardwareMonitor 与 HP BIOS WMI） | 转速读取已实现（hwmon）；风扇历史按每路 rpm 画，刻度与悬停都用 rpm |
 | 风扇目标标记 | 已实现 | 未实现（面板只显示转速与百分比） |
-| 档位：自动 / 安静 / 均衡 / 强冷 / 手动 | 已实现 | 已实现（四档固定占空比） |
+| 档位：自动 / 安静 / 均衡 / 强冷 / 手动 | 已实现 | 已实现（固定预设及联动手动档） |
 | 手动模式 15 / 30 / 60 分钟后交还系统 | 已实现 | 未实现 |
 | 曲线编辑（安静 / 均衡 / 强冷，按 CPU 与 GPU 中较高的温度调速） | 已实现 | 未实现（只有曲线数据模型，没有编辑界面） |
 | Top 进程（按名字聚合 CPU 占用） | 已实现 | 未实现（真实采集不产出，只有演示数据会填） |
@@ -192,3 +194,13 @@ Linux 发布目录还要放入 `packaging/install.sh`、`packaging/fanito.deskto
 - 传感器：[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)（MPL-2.0）；硬件访问驱动 [BlackSharp.Driver / HAWK](https://github.com/Blacktempel/BlackSharp.Driver)（MPL-2.0）。
 - Linux 界面：[Avalonia](https://github.com/AvaloniaUI/Avalonia)（MIT）、Inter 字体（SIL OFL 1.1）。
 - HP BIOS WMI 的命令格式与写入顺序参考了 Linux 内核 `hp-wmi.c`、[OmenSuperHub](https://github.com/breadeding/OmenSuperHub) 与 [OmenMon](https://github.com/OmenMon/OmenMon)，未复制它们的代码。
+
+## 本地回归测试
+
+在仓库根目录使用 .NET 10 SDK。测试使用模拟设备和临时目录，无需管理员权限。WPF 测试需 Windows。
+
+```sh
+dotnet run --project tests/Fanito.Windows.Tests -c Release
+dotnet run --project tests/Fanito.Linux.Tests -c Release
+dotnet run --project src/Fanito.Linux -c Release -- --demo --render-dir artifacts/render
+```

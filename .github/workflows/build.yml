@@ -6,6 +6,7 @@
 name: build-and-release
 
 on:
+  pull_request:
   push:
     branches:
       - main
@@ -49,6 +50,17 @@ jobs:
           [ -n "$VERSION" ] || { echo "::error::读不到 csproj 里的 <Version>"; exit 1; }
           echo "版本：$VERSION"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 校验版本并运行 Linux 模拟回归和离屏渲染
+        run: |
+          set -eu
+          win="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/Fanito/Fanito.csproj | head -n 1)"
+          test "$VERSION" = "$win"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$VERSION"
+          fi
+          dotnet run --project tests/Fanito.Linux.Tests -c Release
+          dotnet run --project src/Fanito.Linux -c Release --no-build -- --demo --render-dir "$RUNNER_TEMP/render"
 
       # 不生成 PDB，发布包里只留运行需要的文件。
       - name: 发布 Avalonia 版（linux-x64，自包含）
@@ -134,6 +146,9 @@ jobs:
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # 不生成 PDB，发布包里只留运行需要的文件。
+      - name: 运行 Windows 模拟回归
+        run: dotnet run --project tests/Fanito.Windows.Tests -c Release
+
       - name: 发布 WPF 版（win-x64，自包含）
         run: >
           dotnet publish src/Fanito/Fanito.csproj

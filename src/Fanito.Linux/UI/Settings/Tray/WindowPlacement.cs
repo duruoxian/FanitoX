@@ -105,6 +105,19 @@ public static class WindowPlacement
         return new PixelPoint(x, y);
     }
 
+    internal static void Constrain(Window window, Screen screen)
+    {
+        var area = screen.WorkingArea;
+        int w = (int)Math.Ceiling(window.Width * screen.Scaling);
+        int h = (int)Math.Ceiling(window.Height * screen.Scaling);
+        var pos = window.Position;
+        var target = new PixelPoint(
+            Math.Clamp(pos.X, area.X, Math.Max(area.X, area.Right - w)),
+            Math.Clamp(pos.Y, area.Y, Math.Max(area.Y, area.Bottom - h)));
+        if (pos != target)
+            TrySetPosition(window, target);
+    }
+
     private static double EffectiveSize(double value, double fallback)
         => double.IsNaN(value) || double.IsInfinity(value) || value <= 0 ? fallback : value;
 

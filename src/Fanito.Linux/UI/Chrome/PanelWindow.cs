@@ -23,13 +23,15 @@ public sealed class PanelWindow : Window, IDisposable
     private readonly SettingsContext _context;
     private readonly PanelView _panel = new();
     private readonly DispatcherTimer _timer;
-    private readonly object _tickGate = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Timer _watchdog;
+    private string? _controlError;
+    internal event Action<SensorSnapshot>? Sampled;
 
     private AppSettings _settings;
     private DateTime _settingsLoadedAt = DateTime.MinValue;
     private Snapshot _snapshot = new();
     private int _rangeMinutes = 30;
-    private FanMode _mode = FanMode.Auto;
     private Window? _settingsWindow;
     private int _failures;
     private int _ticking;
@@ -64,10 +66,12 @@ public sealed class PanelWindow : Window, IDisposable
         _panel.RangeChanged += OnRangeChanged;
         _panel.ContentHeightChanged += (_, _) => FitToContent();
 
-        _mode = context.Fans is LinuxFanController controller && controller.IsManual
-            ? FanMode.Manual
-            : FanMode.Auto;
-        _panel.Mode = _mode;
+        _panel.Mode = context.Fans.Mode;
+        _watchdog = new Timer(_ =>
+        {
+            try { context.Fans.CheckFreshness(); }
+            catch (Exception e) { System.Diagnostics.Trace.TraceError(e.ToString()); }
+        }, null, 1000, 1000);
 
         Closing += OnClosing;
         Opened += async (_, _) =>
@@ -93,19 +97,18 @@ public sealed class PanelWindow : Window, IDisposable
 
     public void HidePanel() => Hide();
 
-/// <summary>
-/// 单实例转发的 --mode：路由已经在风扇控制器上应用成功，这里把面板档位同步过去再刷新。
-/// 否则下一次 RefreshAsync 会用旧的 _mode 覆盖模式条，界面与 pwm 实际档位对不上。
-/// </summary>
-public void ApplyExternalMode(FanMode mode)
-{
-    if (_disposed)
-        return;
+    internal void ShowControlError(string message)
+    {
+        _controlError = message;
+        Render();
+    }
 
-    _mode = mode;
-    _panel.Mode = mode;
-    _ = RefreshAsync();
-}
+    public void ApplyExternalMode(FanMode mode)
+    {
+        if (_disposed) return;
+        _controlError = null;
+        Render();
+    }
 
     private TimeSpan RefreshInterval()
         => TimeSpan.FromMilliseconds(Math.Clamp(_settings.RefreshIntervalMs, 300, 5000));
@@ -131,42 +134,74 @@ public void ApplyExternalMode(FanMode mode)
         {
             ReloadSettingsIfStale();
 
-            SensorSnapshot sample;
-            if (_context.IsDemo)
-            {
-                _snapshot = DemoSnapshotFactory.Create(Interlocked.Increment(ref _demoTick), _mode);
-                sample = _snapshot.Sample;
-            }
-            else
-            {
-                sample = await _context.Sensors.ReadAsync().ConfigureAwait(true);
-                var fans = await _context.Fans.GetFansAsync().ConfigureAwait(true);
-                _snapshot = BuildSnapshot(sample, fans);
-            }
-
-            _context.History.Add(sample);
-            _context.History.MaybeSave(sample.Time, force: false);
-
+            var token = _stop.Token;
+            var snapshot = await Task.Run(() => CollectAsync(token), token);
+            if (_disposed) return;
+            _snapshot = snapshot;
             _failures = 0;
-
-            _panel.Fahrenheit = _settings.Fahrenheit;
-            _panel.HiddenBlocks = _settings.HiddenBlocks;
-            _panel.ManualSpeeds = _settings.ManualSpeeds;
-            _panel.Mode = _mode;
-            _panel.SensorError = null;
-            _panel.Update(_snapshot, _context.History.GetWindow(TimeSpan.FromMinutes(_rangeMinutes), sample.Time));
-            FitToContent();
+            Render();
         }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (ObjectDisposedException) when (_disposed) { }
         catch (Exception e) when (IsRecoverable(e))
         {
-            // 偶发的 sysfs 读取失败不要每帧弹错误条；连续失败才显示。
-            if (++_failures >= 3)
-                _panel.SensorError = "采集失败：" + e.Message;
+            if (!_disposed && ++_failures >= 3)
+                Render("采集失败：" + e.Message);
         }
         finally
         {
             Interlocked.Exchange(ref _ticking, 0);
         }
+    }
+
+    private async Task<Snapshot> CollectAsync(CancellationToken token)
+    {
+        Snapshot snapshot;
+        if (_context.IsDemo)
+            snapshot = DemoSnapshotFactory.Create(Interlocked.Increment(ref _demoTick), _context.Fans.Mode);
+        else
+        {
+            var sample = await ReadProtectedAsync(_context.Sensors, _context.Fans, token);
+            var fans = await _context.Fans.GetFansAsync(token);
+            snapshot = BuildSnapshot(sample, fans);
+        }
+
+        token.ThrowIfCancellationRequested();
+        _context.History.Add(snapshot.Sample);
+        _context.History.MaybeSave(snapshot.Sample.Time, force: false);
+        Sampled?.Invoke(snapshot.Sample);
+        return snapshot;
+    }
+
+    internal static async Task<SensorSnapshot> ReadProtectedAsync(
+        ISensorSource sensors, IFanController fans, CancellationToken token)
+    {
+        var started = DateTimeOffset.UtcNow;
+        SensorSnapshot sample;
+        try { sample = await sensors.ReadAsync(token).ConfigureAwait(false); }
+        catch
+        {
+            if (!token.IsCancellationRequested)
+                fans.ObserveTemperature(null, started);
+            throw;
+        }
+        token.ThrowIfCancellationRequested();
+        fans.ObserveTemperature(sample.ChipTemp, started);
+        return sample;
+    }
+
+    private void Render(string? error = null)
+    {
+        if (_disposed) return;
+        var fans = _context.Fans;
+        _panel.Fahrenheit = _settings.Fahrenheit;
+        _panel.HiddenBlocks = _settings.HiddenBlocks;
+        _panel.ManualSpeeds = _snapshot.Fans.ToDictionary(f => f.Id, f => (float?)fans.Percent ?? f.Percent ?? 50f);
+        _panel.Mode = fans.Mode;
+        _panel.SensorError = error ?? _controlError ??
+            (fans.IsProtected ? "温度过高或采样异常，已进入保护模式。" : null);
+        _panel.Update(_snapshot, _context.History.GetWindow(TimeSpan.FromMinutes(_rangeMinutes), _snapshot.Sample.Time));
+        FitToContent();
     }
 
     private Snapshot BuildSnapshot(SensorSnapshot sample, IReadOnlyList<FanState> fans)
@@ -200,9 +235,11 @@ public void ApplyExternalMode(FanMode mode)
             return;
 
         double maxHeight = 900;
+        Avalonia.Platform.Screen? current = null;
         try
         {
-            if (Screens.Primary is { } screen)
+            current = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            if (current is { } screen)
             {
                 double scale = screen.Scaling <= 0 ? 1 : screen.Scaling;
                 maxHeight = screen.WorkingArea.Height / scale - 24;
@@ -217,7 +254,9 @@ public void ApplyExternalMode(FanMode mode)
 
         var layout = _panel.CurrentLayout;
         Width = layout.Width;
-        Height = Math.Max(200, _panel.NaturalHeight(layout.Width));
+        Height = Math.Min(Math.Max(1, maxHeight), Math.Max(200, _panel.NaturalHeight(layout.Width)));
+        if (current is not null)
+            WindowPlacement.Constrain(this, current);
     }
 
     private void OnRangeChanged(int minutes)
@@ -227,39 +266,23 @@ public void ApplyExternalMode(FanMode mode)
     }
 
     private async void OnModeRequested(FanMode mode)
-    {
-        try
-        {
-            if (mode == FanMode.Auto)
-                await _context.Fans.ReleaseAsync().ConfigureAwait(true);
-            else
-                await _context.Fans.ApplyModeAsync(mode).ConfigureAwait(true);
-
-            _mode = mode;
-        }
-        catch (Exception e) when (IsRecoverable(e))
-        {
-            _panel.SensorError = "切换风扇模式失败：" + e.Message;
-        }
-
-        await RefreshAsync().ConfigureAwait(true);
-    }
+        => await ApplyAsync(() => _context.Fans.ApplyModeAsync(mode));
 
     private async void OnManualSpeedRequested(string id, float percent)
+        => await ApplyAsync(() => _context.Fans.SetPercentAsync((int)Math.Round(percent)));
+
+    private async Task ApplyAsync(Func<Task<FanControlResult>> command)
     {
         try
         {
-            int value = (int)Math.Round(Math.Clamp(percent, 0f, 100f));
-            _settings.ManualSpeeds[id] = value;
-            await _context.Fans.SetPercentAsync(value).ConfigureAwait(true);
-            _mode = FanMode.Manual;
+            var result = await command();
+            _controlError = result.Error;
         }
         catch (Exception e) when (IsRecoverable(e))
         {
-            _panel.SensorError = "写入风扇转速失败：" + e.Message;
+            _controlError = "风扇控制失败：" + e.Message;
         }
-
-        await RefreshAsync().ConfigureAwait(true);
+        Render();
     }
 
     private void OpenSettings()
@@ -315,6 +338,9 @@ public void ApplyExternalMode(FanMode mode)
         _disposed = true;
 
         _timer.Stop();
+        _stop.Cancel();
+        _watchdog.Dispose();
+        _stop.Dispose();
         _settingsWindow?.Close();
         _settingsWindow = null;
     }

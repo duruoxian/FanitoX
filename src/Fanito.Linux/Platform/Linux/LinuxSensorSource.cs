@@ -151,6 +151,7 @@ public sealed class LinuxSensorSource : ISensorSource
         try
         {
             var fanValues = ReadFanValues(hwmon);
+            snapshot.FanIds = fanValues.Ids;
             snapshot.FanValues = fanValues.Values;
             snapshot.FanValuesArePercent = fanValues.ArePercent;
         }
@@ -351,8 +352,10 @@ public sealed class LinuxSensorSource : ISensorSource
         return null;
     }
 
-    private static (float? Temp, float? Power) ReadGpu(IReadOnlyList<(string Path, string Name)> hwmon)
+    internal static (float? Temp, float? Power) ReadGpu(IReadOnlyList<(string Path, string Name)> hwmon)
     {
+        float? hottest = null;
+        float? power = null;
         foreach (var (dir, name) in hwmon)
         {
             var lower = name.ToLowerInvariant();
@@ -362,12 +365,17 @@ public sealed class LinuxSensorSource : ISensorSource
                 continue;
 
             var temp = ReadTempFile(System.IO.Path.Combine(dir, "temp1_input"));
-            var power = ReadPowerFile(dir);
-            if (temp is not null || power is not null)
-                return (temp, power);
+            // 所有显卡都参与高温保护，功耗优先取最热显卡的读数。
+            if (temp is float value && (hottest is null || value > hottest))
+            {
+                hottest = value;
+                power = ReadPowerFile(dir) ?? power;
+            }
+            else
+                power ??= ReadPowerFile(dir);
         }
 
-        return (null, null);
+        return (hottest, power);
     }
 
     /// <summary>GPU 占用：amdgpu/intel 都可能在 /sys/class/drm/cardN/device/gpu_busy_percent。</summary>
@@ -441,7 +449,7 @@ public sealed class LinuxSensorSource : ISensorSource
     private static float? ReadTempFile(string path)
     {
         var milli = Sysfs.Number(path);
-        return milli is double value ? (float)Math.Round(value / 1000.0, 1) : null;
+        return milli is double value && double.IsFinite(value) ? (float)Math.Round(value / 1000.0, 1) : null;
     }
 
     private static float? ReadMaxTemp(string dir)
@@ -906,106 +914,61 @@ public sealed class LinuxSensorSource : ISensorSource
     /// 收集每路风扇的读数。历史里的 FanValues 与 Windows 版同一约定：有 fanN_input 就存 rpm；
     /// 只有 pwmN 的通道退回百分比（FanValuesArePercent 对应项为 true），风扇图在没有任何 rpm
     /// 数据时才按 0–100 画。两者都没有写 NaN 占位，保持序号对齐，由下游跳过。
-    /// HP 的 hwmon（name=hp）排在最前，保证序号与 LinuxFanController 的 pwm 序号一致。
+    /// HP 的 hwmon（name=hp）排在最前，图表用 PwmChannel.Id 匹配。
     /// </summary>
-    private static (float[] Values, bool[] ArePercent) ReadFanValues(IReadOnlyList<(string Path, string Name)> hwmon)
+    internal static (string[] Ids, float[] Values, bool[] ArePercent) ReadFanValues(
+        IReadOnlyList<(string Path, string Name)> hwmon)
     {
-        if (hwmon.Count == 0)
-            return (Array.Empty<float>(), Array.Empty<bool>());
-
-        var ordered = hwmon
-            .Select((entry, index) => (entry, index))
-            .OrderBy(x => IsHp(x.entry.Name) ? 0 : 1)
-            .ThenBy(x => x.index)
-            .Select(x => x.entry);
-
+        var ids = new List<string>();
         var values = new List<float>();
         var arePercent = new List<bool>();
-        foreach (var (dir, _) in ordered)
+        foreach (var (dir, _) in hwmon.OrderByDescending(x => IsHp(x.Name)))
         {
             string[] files;
             try
             {
                 files = Directory.GetFiles(dir);
             }
-            catch
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
 
-            Array.Sort(files, CompareFanFiles);
-            foreach (var file in files)
+            // 以设备和通道号合并 fanN_input / pwmN；跳号和只读通道都不挤占别路的历史。
+            foreach (int index in files.Select(FanNumber).Where(i => i > 0).Distinct().Order())
             {
-                var fileName = System.IO.Path.GetFileName(file);
-                if (!IsFanInput(fileName))
-                    continue;
-
-                long index = FanNumber(file);
-                var rpm = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"fan{index}_input")) : null;
-                if (rpm is long speed && speed >= 0)
+                ids.Add($"{Path.GetFileName(dir)}:fan{index}");
+                if (Sysfs.Integer(Path.Combine(dir, $"fan{index}_input")) is long rpm && rpm >= 0)
                 {
-                    values.Add(speed);
+                    values.Add(rpm);
                     arePercent.Add(false);
                     continue;
                 }
 
-                // 只有 pwmN 的机型保留旧的面板行为：存百分比并标记，悬停写 %。
-                var raw = index >= 0 ? Sysfs.Integer(System.IO.Path.Combine(dir, $"pwm{index}")) : null;
-                if (raw is long pwm)
-                {
-                    values.Add((float)Math.Round(Math.Clamp(pwm, 0, PwmChannel.Maximum) * 100.0 / PwmChannel.Maximum, 1));
-                    arePercent.Add(true);
-                }
-                else
-                {
-                    values.Add(float.NaN);
-                    arePercent.Add(false);
-                }
+                var raw = Sysfs.Integer(Path.Combine(dir, $"pwm{index}"));
+                bool valid = raw is >= 0 and <= PwmChannel.Maximum;
+                values.Add(valid ? (float)Math.Round(raw.GetValueOrDefault() * 100.0 / PwmChannel.Maximum, 1) : float.NaN);
+                arePercent.Add(valid);
             }
         }
 
-        if (values.Count == 0)
-            return (Array.Empty<float>(), Array.Empty<bool>());
-
-        return (values.ToArray(), arePercent.ToArray());
+        return (ids.ToArray(), values.ToArray(), arePercent.ToArray());
     }
 
     private static bool IsHp(string name)
         => name.Equals("hp", StringComparison.OrdinalIgnoreCase) || name.Contains("hp-", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsFanInput(string fileName)
+    private static int FanNumber(string path)
     {
-        if (!fileName.StartsWith("fan", StringComparison.Ordinal) || !fileName.EndsWith("_input", StringComparison.Ordinal))
-            return false;
-        int end = fileName.IndexOf('_');
-        if (end <= 3)
-            return false;
-        for (int i = 3; i < end; i++)
-        {
-            if (!char.IsAsciiDigit(fileName[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static int CompareFanFiles(string a, string b)
-    {
-        int cmp = FanNumber(a).CompareTo(FanNumber(b));
-        return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a, b);
-    }
-
-    private static long FanNumber(string path)
-    {
-        var name = System.IO.Path.GetFileName(path);
-        if (!name.StartsWith("fan", StringComparison.Ordinal))
+        var name = Path.GetFileName(path);
+        ReadOnlySpan<char> number;
+        if (name.StartsWith("pwm", StringComparison.Ordinal))
+            number = name.AsSpan(3);
+        else if (name.StartsWith("fan", StringComparison.Ordinal) && name.EndsWith("_input", StringComparison.Ordinal))
+            number = name.AsSpan(3, name.Length - 9);
+        else
             return -1;
-        int end = name.IndexOf('_');
-        if (end < 0)
-            return -1;
-        return long.TryParse(name.AsSpan(3, end - 3), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
-            ? index
-            : -1;
+        return int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index : -1;
     }
 
     // ---- 派生字段 -------------------------------------------------------
