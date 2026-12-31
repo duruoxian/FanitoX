@@ -40,6 +40,8 @@ public partial class PanelWindow
             control.Visibility = strip ? Visibility.Collapsed : Visibility.Visible;
         StripRow.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
         MinimalRoot.Padding = strip ? new Thickness(16, 11, 10, 11) : new Thickness(18, 14, 18, 14);
+        // Horizontal scrolling must keep wrapped warnings bounded to the natural panel width.
+        MinimalRoot.MaxWidth = strip ? 440 : 320;
         UpdateDetailDemand();
     }
 
@@ -202,23 +204,16 @@ public partial class PanelWindow
     {
         var settings = _app.Settings;
         bool saved = settings.PanelPlacement == PanelPlacement.Remember && settings.PanelX.HasValue && settings.PanelY.HasValue;
-        double x = anchor.X / scale - Width + 24, y = bottom - Height - 8;
-        if (_dragPosition.HasValue || saved)
-        { x = anchor.X / scale; y = anchor.Y / scale; }
-        else
-        {
-            if (settings.PanelPlacement is PanelPlacement.TopLeft or PanelPlacement.BottomLeft) x = left + 8;
-            if (settings.PanelPlacement is PanelPlacement.TopRight or PanelPlacement.BottomRight) x = right - Width - 8;
-            if (settings.PanelPlacement is PanelPlacement.TopLeft or PanelPlacement.TopRight) y = top + 8;
-        }
-        Left = Math.Clamp(x, left + 8, Math.Max(left + 8, right - Width - 8));
-        Top = Math.Clamp(y, top + 8, Math.Max(top + 8, bottom - Height - 8));
+        var bounds = new PanelWorkArea(left, top, right, bottom, scale).Place(anchor,
+            settings.PanelPlacement, _dragPosition.HasValue || saved, Width, Height);
+        Left = bounds.Left;
+        Top = bounds.Top;
         // WPF's virtual-desktop DIPs depend on the current monitor. Place the HWND in physical
         // pixels too, so monitors with a different scale or a negative origin stay aligned.
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
-            Native.SetWindowPos(hwnd, IntPtr.Zero, (int)Math.Round(Left * scale), (int)Math.Round(Top * scale),
-                (int)Math.Ceiling(Width * scale), (int)Math.Ceiling(Height * scale), 0x0014);
+            Native.SetWindowPos(hwnd, IntPtr.Zero, bounds.PixelLeft, bounds.PixelTop,
+                bounds.PixelWidth, bounds.PixelHeight, 0x0014);
     }
 
     private void OnHeaderDrag(object sender, MouseButtonEventArgs e)

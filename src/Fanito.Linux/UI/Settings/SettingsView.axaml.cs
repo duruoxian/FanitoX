@@ -36,9 +36,7 @@ public partial class SettingsView : UserControl
     private bool _suppress;
     private bool _yieldedByDetection;
     private bool _scanning;
-    private PanelStyle _loadedPanelStyle;
-    private PanelPlacement _loadedPanelPlacement;
-    private bool _loadedKeepPanel;
+    private readonly DisplaySettingsRebase _displayRebase = new();
 
     public SettingsView()
     {
@@ -126,9 +124,10 @@ public partial class SettingsView : UserControl
         _suppress = true;
         try
         {
-            PanelStyleCombo.SelectedIndex = (int)(_loadedPanelStyle = _settings.PanelStyle);
-            PanelPlacementCombo.SelectedIndex = (int)(_loadedPanelPlacement = _settings.PanelPlacement);
-            KeepPanelCheck.IsChecked = _loadedKeepPanel = _settings.KeepPanelOpen;
+            _displayRebase.Capture(_settings);
+            PanelStyleCombo.SelectedIndex = (int)_settings.PanelStyle;
+            PanelPlacementCombo.SelectedIndex = (int)_settings.PanelPlacement;
+            KeepPanelCheck.IsChecked = _settings.KeepPanelOpen;
         }
         finally { _suppress = suppressed; }
     }
@@ -594,11 +593,7 @@ public partial class SettingsView : UserControl
             // The panel can change display options while the settings page is still open.
             // Rebase unchanged fields and always preserve the latest dragged position.
             var latest = _context.Settings.Load();
-            if (_settings.PanelStyle == _loadedPanelStyle) _settings.PanelStyle = latest.PanelStyle;
-            if (_settings.PanelPlacement == _loadedPanelPlacement) _settings.PanelPlacement = latest.PanelPlacement;
-            if (_settings.KeepPanelOpen == _loadedKeepPanel) _settings.KeepPanelOpen = latest.KeepPanelOpen;
-            _settings.PanelX = latest.PanelX;
-            _settings.PanelY = latest.PanelY;
+            _displayRebase.Apply(_settings, latest);
             if (_context.Settings.TrySave(_settings, out string? error))
             {
                 SyncDisplayControls();

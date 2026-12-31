@@ -320,16 +320,18 @@ public partial class PanelWindow : Window
         double workLeft = work.Left / scale, workTop = work.Top / scale;
         double workRight = work.Right / scale, workBottom = work.Bottom / scale;
 
-        double maxHeight = Math.Max(120, workBottom - workTop - 16);
+        var area = PanelWorkArea.FromPixels(work, scale);
+        double maxHeight = area.MaximumHeight;
         if (_app.Settings.PanelStyle == PanelStyle.Detailed)
         {
-            _layout = ChooseLayout(maxHeight);
+            _layout = ChooseLayout(maxHeight, area.MaximumWidth);
             Width = _layout.TwoColumns ? WideWidth : NarrowWidth;
         }
         else
             Width = _app.Settings.PanelStyle == PanelStyle.Strip ? 440 : 320;
+        Width = area.FitWidth(Width);
         _fitContent = ActiveNaturalHeight(Width);
-        Height = Math.Min(maxHeight, Math.Ceiling(_fitContent));
+        Height = area.FitHeight(Math.Ceiling(_fitContent));
         PlaceWithinWorkArea(cursor, scale, workLeft, workTop, workRight, workBottom);
     }
 
@@ -342,14 +344,16 @@ public partial class PanelWindow : Window
     }
 
     /// <summary>The first layout whose content fits <paramref name="height"/>; the most compact one if none does.</summary>
-    private PanelLayout ChooseLayout(double height)
+    private PanelLayout ChooseLayout(double height, double availableWidth = double.PositiveInfinity)
     {
         PanelLayout chosen = Layouts[0];
         foreach (PanelLayout layout in Layouts)
         {
+            if (layout.TwoColumns && availableWidth < WideWidth)
+                continue;
             chosen = layout;
             ApplyLayout(layout);
-            if (NaturalHeight(layout.TwoColumns ? WideWidth : NarrowWidth) <= height - 0.5)
+            if (NaturalHeight(Math.Min(layout.TwoColumns ? WideWidth : NarrowWidth, availableWidth)) <= height - 0.5)
                 break;
         }
 
@@ -401,6 +405,7 @@ public partial class PanelWindow : Window
 
     private void ApplyLayout(PanelLayout layout)
     {
+        ContentRoot.MaxWidth = (layout.TwoColumns ? WideWidth : NarrowWidth) - 32;
         bool rebuildRows = layout.TopApps != _layout.TopApps || layout.TwoColumns != _layout.TwoColumns;
         _layout = layout;
         Chart.Height = layout.TempChart;

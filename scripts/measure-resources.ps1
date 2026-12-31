@@ -51,7 +51,8 @@ function Save-Report {
 Save-Report
 try {
     # Separate events and data keep both a real instance and the ordinary demo untouched.
-    $benchmark = Start-Process -FilePath $executablePath -ArgumentList @('--demo', "--demo-session=$sessionId", "--demo-view=$View") -PassThru -WindowStyle Hidden
+    $windowStyle = if ($View -eq 'Hidden') { 'Hidden' } else { 'Normal' }
+    $benchmark = Start-Process -FilePath $executablePath -ArgumentList @('--demo', "--demo-session=$sessionId", "--demo-view=$View") -PassThru -WindowStyle $windowStyle
     $report.processId = $benchmark.Id
     Save-Report
     Start-Sleep -Seconds $WarmupSeconds

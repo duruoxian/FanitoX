@@ -327,12 +327,14 @@ public partial class App : Application
             Dispatcher.InvokeAsync(async () =>
             {
                 PanelStyle originalStyle = Settings.PanelStyle;
+                bool renderFailed = false;
                 try
                 {
                     // Wait for the background sensor open, then let a few ticks land so the charts have a live tail.
                     for (int i = 0; i < 200 && !Monitor.IsInitialized; i++)
                         await Task.Delay(100);
                     await Task.Delay(3000);
+                    Panel.VerifyDisplayRegression();
                     Panel.RenderToPng(Path.Combine(renderDir, "panel.png"));
                     // The other ways the panel can be laid out on shorter screens, and the scrollbar fallback.
                     for (int layout = 1; layout < PanelWindow.LayoutCount; layout++)
@@ -368,6 +370,7 @@ public partial class App : Application
                 }
                 catch (Exception ex)
                 {
+                    renderFailed = true;
                     Log("render failed: " + ex);
                 }
                 finally
@@ -375,7 +378,7 @@ public partial class App : Application
                     Settings.PanelStyle = originalStyle;
                     // Whatever happened — including a failure in the delay — a render run must never stay alive.
                     FlushLog(1000);
-                    Shutdown();
+                    Shutdown(renderFailed ? 1 : 0);
                 }
             }, DispatcherPriority.ApplicationIdle);
         }

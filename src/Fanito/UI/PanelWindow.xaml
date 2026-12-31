@@ -104,8 +104,8 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ScrollViewer x:Name="Scroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Grid x:Name="ContentRoot" Margin="16,12,16,0">
+        <ScrollViewer x:Name="Scroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+            <Grid x:Name="ContentRoot" MinWidth="364" Margin="16,12,16,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -233,8 +233,8 @@
     </Window.Resources>
 
     <Grid x:Name="SurfaceRoot">
-    <ScrollViewer x:Name="MinimalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-    <Border x:Name="MinimalRoot" Padding="18,14">
+    <ScrollViewer x:Name="MinimalScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed">
+    <Border x:Name="MinimalRoot" MinWidth="288" Padding="18,14">
         <StackPanel>
             <Grid x:Name="MinimalHeader" Background="Transparent" MouseLeftButtonDown="OnHeaderDrag" Margin="0,0,0,18">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
